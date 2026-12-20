@@ -1,0 +1,161 @@
+#!/usr/bin/env node
+/**
+ * Generate build/icon.ico (multi-size, PNG-embedded) from the Zorvian mark.
+ *
+ * Why not convert build/icon.svg with an external tool? CI must not depend on
+ * ImageMagick/Inkscape being present on the runner, and no image library is in
+ * package.json. This script therefore rasterises the *same geometry* as
+ * build/icon.svg procedurally (rounded-square emerald tile + gold geometric Z)
+ * using only Node built-ins, encodes PNGs with node:zlib, and packs them into
+ * a Windows ICO container. If you change the SVG geometry/colours, mirror the
+ * change here — the constants below match the SVG one-for-one.
+ *
+ * Fails loudly (non-zero exit) on any error so CI never ships an icon-less
+ * build silently. Usage: node scripts/make-icon.mjs [outputPath]
+ */
+import { deflateSync } from 'node:zlib';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const SIZES = [16, 24, 32, 48, 64, 128, 256];
+const SS = 4; // supersampling factor per axis for anti-aliasing
+
+// --- Mark geometry, in the SVG's 512x512 coordinate space -------------------
+const TILE = { x: 16, y: 16, w: 480, h: 480, r: 112 };
+// Z polyline (stroke width 62, round caps/joins): M150 150 H362 L196 362 H362
+const Z_POINTS = [[150, 150], [362, 150], [196, 362], [362, 362]];
+const Z_HALF = 62 / 2;
+
+const hex = (h) => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
+// Gradient stops, matching the SVG <linearGradient> definitions.
+const BG_STOPS = [[0, hex('#0B6B4F')], [0.55, hex('#064E3B')], [1, hex('#04241C')]]; // diagonal
+const GOLD_STOPS = [[0, hex('#F6D365')], [0.55, hex('#E8B33C')], [1, hex('#C98A1B')]]; // vertical
+
+function gradient(stops, t) {
+  t = Math.min(1, Math.max(0, t));
+  for (let i = 1; i < stops.length; i++) {
+    if (t <= stops[i][0]) {
+      const [t0, c0] = stops[i - 1];
+      const [t1, c1] = stops[i];
+      const f = (t - t0) / (t1 - t0);
+      return c0.map((v, k) => v + (c1[k] - v) * f);
+    }
+  }
+  return stops[stops.length - 1][1];
+}
+
+function insideRoundedRect(x, y) {
+  const { x: tx, y: ty, w, h, r } = TILE;
+  const cx = Math.min(Math.max(x, tx + r), tx + w - r);
+  const cy = Math.min(Math.max(y, ty + r), ty + h - r);
+  return (x - cx) ** 2 + (y - cy) ** 2 <= r * r && x >= tx && x <= tx + w && y >= ty && y <= ty + h;
+}
+
+function distToSegment(px, py, [ax, ay], [bx, by]) {
+  const dx = bx - ax, dy = by - ay;
+  const t = Math.min(1, Math.max(0, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy)));
+  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+}
+
+function sample(x, y) {
+  // Returns [r,g,b,a] floats 0..255 for one point in 512-space, or null.
+  if (!insideRoundedRect(x, y)) return null;
+  let rgb = gradient(BG_STOPS, (x + y) / 1024);
+  // Top sheen: white 0.16 alpha fading to 0 at 45% height (SVG #sheen).
+  const sheen = 0.16 * Math.max(0, 1 - y / (512 * 0.45));
+  rgb = rgb.map((v) => v + (255 - v) * sheen);
+  for (let i = 0; i < Z_POINTS.length - 1; i++) {
+    if (distToSegment(x, y, Z_POINTS[i], Z_POINTS[i + 1]) <= Z_HALF) {
+      rgb = gradient(GOLD_STOPS, y / 512);
+      break;
+    }
+  }
+  return [...rgb, 255];
+}
+
+function renderPngPixels(size) {
+  const rgba = Buffer.alloc(size * size * 4);
+  for (let py = 0; py < size; py++) {
+    for (let px = 0; px < size; px++) {
+      let r = 0, g = 0, b = 0, a = 0;
+      for (let sy = 0; sy < SS; sy++) {
+        for (let sx = 0; sx < SS; sx++) {
+          const x = ((px + (sx + 0.5) / SS) / size) * 512;
+          const y = ((py + (sy + 0.5) / SS) / size) * 512;
+          const s = sample(x, y);
+          if (s) { r += s[0]; g += s[1]; b += s[2]; a += s[3]; }
+        }
+      }
+      const n = SS * SS, o = (py * size + px) * 4;
+      // Un-premultiply-ish: average colour over covered samples only.
+      const covered = a / 255;
+      rgba[o] = covered ? Math.round(r / covered) : 0;
+      rgba[o + 1] = covered ? Math.round(g / covered) : 0;
+      rgba[o + 2] = covered ? Math.round(b / covered) : 0;
+      rgba[o + 3] = Math.round(a / n);
+    }
+  }
+  return rgba;
+}
+
+// --- Minimal PNG encoder (RGBA, filter 0) -----------------------------------
+const CRC_TABLE = Array.from({ length: 256 }, (_, n) => {
+  let c = n;
+  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  return c >>> 0;
+});
+function crc32(buf) {
+  let c = 0xffffffff;
+  for (const byte of buf) c = CRC_TABLE[(c ^ byte) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+function chunk(type, data) {
+  const len = Buffer.alloc(4); len.writeUInt32BE(data.length);
+  const body = Buffer.concat([Buffer.from(type, 'ascii'), data]);
+  const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(body));
+  return Buffer.concat([len, body, crc]);
+}
+function encodePng(size, rgba) {
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(size, 0); ihdr.writeUInt32BE(size, 4);
+  ihdr[8] = 8; ihdr[9] = 6; // 8-bit RGBA
+  const raw = Buffer.alloc(size * (size * 4 + 1));
+  for (let y = 0; y < size; y++) rgba.copy(raw, y * (size * 4 + 1) + 1, y * size * 4, (y + 1) * size * 4);
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    chunk('IHDR', ihdr),
+    chunk('IDAT', deflateSync(raw, { level: 9 })),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+// --- ICO container (PNG-embedded entries, supported since Windows Vista) ----
+function buildIco(pngs) {
+  const header = Buffer.alloc(6);
+  header.writeUInt16LE(0, 0); header.writeUInt16LE(1, 2); header.writeUInt16LE(pngs.length, 4);
+  let offset = 6 + pngs.length * 16;
+  const entries = [], blobs = [];
+  for (const { size, png } of pngs) {
+    const e = Buffer.alloc(16);
+    e[0] = size >= 256 ? 0 : size; // 0 means 256 in ICO
+    e[1] = size >= 256 ? 0 : size;
+    e.writeUInt16LE(1, 4);  // colour planes
+    e.writeUInt16LE(32, 6); // bits per pixel
+    e.writeUInt32LE(png.length, 8);
+    e.writeUInt32LE(offset, 12);
+    offset += png.length;
+    entries.push(e); blobs.push(png);
+  }
+  return Buffer.concat([header, ...entries, ...blobs]);
+}
+
+const out = resolve(process.argv[2] ?? resolve(dirname(fileURLToPath(import.meta.url)), '..', 'build', 'icon.ico'));
+const pngs = SIZES.map((size) => ({ size, png: encodePng(size, renderPngPixels(size)) }));
+for (const { size, png } of pngs) {
+  if (png.length < 100 || png.readUInt32BE(16) !== size) throw new Error(`icon render failed for ${size}px`);
+}
+mkdirSync(dirname(out), { recursive: true });
+const ico = buildIco(pngs);
+writeFileSync(out, ico);
+console.log(`Wrote ${out} (${ico.length} bytes, sizes: ${SIZES.join(', ')})`);
