@@ -1,0 +1,106 @@
+name: Release
+on:
+  push:
+    tags: ['v*.*.*']
+permissions:
+  contents: write
+jobs:
+  release:
+    name: Build and publish Windows release
+    runs-on: windows-latest
+    env:
+      ZORVIAN_LICENSE_PUBLIC_KEY_PEM: ${{ vars.ZORVIAN_LICENSE_PUBLIC_KEY_PEM }}
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - name: Check out tagged commit
+        uses: actions/checkout@v4
+      - name: Guard — production license public key must be configured
+        shell: bash
+        run: |
+          if [ -z "${ZORVIAN_LICENSE_PUBLIC_KEY_PEM//[[:space:]]/}" ]; then
+            echo "::error::Repository variable ZORVIAN_LICENSE_PUBLIC_KEY_PEM is empty. Complete the key ceremony in docs/RELEASE.md, set the variable, then re-push the tag."
+            exit 1
+          fi
+          case "$ZORVIAN_LICENSE_PUBLIC_KEY_PEM" in
+            *"BEGIN PUBLIC KEY"*) ;;
+            *) echo "::error::ZORVIAN_LICENSE_PUBLIC_KEY_PEM does not look like a PEM public key."; exit 1 ;;
+          esac
+          case "$ZORVIAN_LICENSE_PUBLIC_KEY_PEM" in
+            *"PRIVATE KEY"*) echo "::error::A PRIVATE key was supplied. Remove it from GitHub immediately and generate a fresh keypair."; exit 1 ;;
+          esac
+      - name: Guard — tag must match package.json version
+        shell: bash
+        run: |
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          PKG_VERSION="$(node -p "require('./package.json').version")"
+          if [ "$TAG_VERSION" != "$PKG_VERSION" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match package.json version $PKG_VERSION."
+            exit 1
+          fi
+          echo "Releasing version $PKG_VERSION"
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install dependencies (exact lockfile)
+        run: npm ci
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Unit and integration tests
+        run: npm test
+      - name: Embed production license public key into the main app source
+        run: node scripts/embed-license-public-key.mjs
+      - name: Build renderer and Electron main process
+        run: npm run build
+      - name: Verify compiled output carries the embedded public key
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! grep -rq "BEGIN PUBLIC KEY" dist-electron/; then
+            echo "::error::No public key found in compiled output — refusing to release."
+            exit 1
+          fi
+          echo "Embedded public key present in compiled output."
+      - name: Generate Windows icon
+        run: node scripts/make-icon.mjs
+      - name: Package main application (NSIS installer + portable)
+        run: npx electron-builder --win --x64
+      - name: Package License Generator (portable)
+        run: npx electron-builder --win --x64 --config electron-builder.license.json
+      - name: Collect release assets and SHA-256 checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          cp release/*.exe release-assets/
+          cp release-license/*.exe release-assets/
+          cp README.md release-assets/
+          cd release-assets
+          sha256sum *.exe > SHA256SUMS.txt
+          ls -la
+          cat SHA256SUMS.txt
+      - name: Extract release notes from CHANGELOG.md
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          awk -v ver="$VERSION" '
+            $0 ~ "^## \\[" ver "\\]" { found=1; next }
+            found && /^## / { exit }
+            found { print }
+          ' CHANGELOG.md > release-notes.md
+          if [ ! -s release-notes.md ]; then
+            echo "See CHANGELOG.md for details of this release." > release-notes.md
+          fi
+          cat release-notes.md
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Zorvian Commerce Suite ${{ github.ref_name }}
+          body_path: release-notes.md
+          fail_on_unmatched_files: true
+          files: |
+            release-assets/*.exe
+            release-assets/SHA256SUMS.txt
+            release-assets/README.md
