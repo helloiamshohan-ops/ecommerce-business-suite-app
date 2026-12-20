@@ -1,0 +1,388 @@
+/**
+ * Zorvian Commerce Suite — offline device licensing (Electron-free, Node crypto only).
+ *
+ * License format:  ZORV1.<base64url(canonical-JSON payload)>.<base64url(Ed25519 signature)>
+ * The signature is Ed25519 over the canonical JSON bytes of the payload.
+ * The main application embeds ONLY the public verification key. The private
+ * signing key lives exclusively with the owner inside the License Generator,
+ * encrypted at rest with a passphrase (scrypt + AES-256-GCM).
+ */
+import {
+  createCipheriv,
+  createDecipheriv,
+  createPrivateKey,
+  createPublicKey,
+  generateKeyPairSync,
+  randomBytes,
+  randomUUID,
+  scryptSync,
+  sign as cryptoSign,
+  timingSafeEqual,
+  verify as cryptoVerify,
+} from 'crypto';
+
+export const LICENSE_PREFIX = 'ZORV1';
+export const LICENSE_VERSION = 1;
+
+export type LicenseType = 'lifetime' | 'term';
+
+export interface LicensePayload {
+  v: number;
+  licenseId: string;
+  businessId: string;
+  businessName: string;
+  ownerName: string;
+  /** Full device fingerprint (sha256 hex) this license is bound to. */
+  deviceFingerprint: string;
+  /**
+   * Optional per-component hardware hashes (name -> sha256 hex, or a plain
+   * list of hashes). Enables fuzzy matching: see deviceMatches().
+   */
+  deviceComponents?: Record<string, string> | string[];
+  type: LicenseType;
+  issuedAt: string; // ISO 8601
+  expiresAt: string | null; // ISO 8601, null for lifetime
+}
+
+export interface DeviceIdentity {
+  fingerprint: string;
+  components?: Record<string, string> | string[];
+}
+
+export interface VerifyResult {
+  valid: boolean;
+  reason?: string;
+  payload?: LicensePayload;
+}
+
+/**
+ * ⚠️ DEVELOPMENT PUBLIC KEY — NOT FOR PRODUCTION SALE ⚠️
+ * This key was generated for development only and its private half was
+ * deliberately discarded, so NO license can ever verify against it.
+ * Production builds MUST inject the owner's real public key at build time via
+ * the ZORVIAN_LICENSE_PUBLIC_KEY_PEM environment variable (the License
+ * Generator shows/exports the public key PEM for exactly this purpose).
+ * Shipping a build that falls back to this key means no customer license
+ * will activate.
+ */
+const DEVELOPMENT_PUBLIC_KEY_PEM = `-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEAfGwEGI3nKW5fDSQ0Bkc3gMeatxGUX9RS3VxT+ffqHZk=
+-----END PUBLIC KEY-----
+`;
+
+export function getEmbeddedPublicKeyPem(): string {
+  const fromEnv = process.env.ZORVIAN_LICENSE_PUBLIC_KEY_PEM;
+  if (fromEnv && fromEnv.includes('BEGIN PUBLIC KEY')) {
+    // Env vars often carry literal "\n" escapes instead of real newlines.
+    return fromEnv.includes('\\n') ? fromEnv.replace(/\\n/g, '\n') : fromEnv;
+  }
+  return DEVELOPMENT_PUBLIC_KEY_PEM;
+}
+
+/** True when no production key was injected and the dev fallback is in use. */
+export function isUsingDevelopmentPublicKey(): boolean {
+  return getEmbeddedPublicKeyPem() === DEVELOPMENT_PUBLIC_KEY_PEM;
+}
+
+// ---------------------------------------------------------------------------
+// Canonical JSON: recursively sorted keys, no whitespace. Deterministic bytes
+// for signing regardless of property insertion order.
+// ---------------------------------------------------------------------------
+export function canonicalJson(value: unknown): string {
+  if (value === null) return 'null';
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+  switch (typeof value) {
+    case 'string':
+    case 'boolean':
+      return JSON.stringify(value);
+    case 'number':
+      if (!Number.isFinite(value)) throw new Error('Cannot canonicalise non-finite number');
+      return JSON.stringify(value);
+    case 'object': {
+      const obj = value as Record<string, unknown>;
+      const keys = Object.keys(obj)
+        .filter((k) => obj[k] !== undefined)
+        .sort();
+      return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalJson(obj[k])}`).join(',')}}`;
+    }
+    default:
+      throw new Error(`Cannot canonicalise value of type ${typeof value}`);
+  }
+}
+
+function b64urlEncode(buf: Buffer): string {
+  return buf.toString('base64url');
+}
+
+function b64urlDecode(s: string): Buffer {
+  if (!/^[A-Za-z0-9_-]+$/.test(s)) throw new Error('Invalid base64url segment');
+  return Buffer.from(s, 'base64url');
+}
+
+// ---------------------------------------------------------------------------
+// Key generation / encrypted private-key storage
+// ---------------------------------------------------------------------------
+export function generateKeyPair(): { publicKeyPem: string; privateKeyPem: string } {
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+  return {
+    publicKeyPem: publicKey.export({ type: 'spki', format: 'pem' }).toString(),
+    privateKeyPem: privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
+  };
+}
+
+export function publicKeyFromPrivate(privateKeyPem: string): string {
+  return createPublicKey(createPrivateKey(privateKeyPem))
+    .export({ type: 'spki', format: 'pem' })
+    .toString();
+}
+
+export interface EncryptedPrivateKey {
+  format: 'zorvian-encrypted-private-key';
+  v: 1;
+  kdf: 'scrypt';
+  N: number;
+  r: number;
+  p: number;
+  salt: string; // base64
+  cipher: 'aes-256-gcm';
+  iv: string; // base64
+  tag: string; // base64
+  data: string; // base64 ciphertext of the PKCS8 PEM
+}
+
+const SCRYPT = { N: 32768, r: 8, p: 1, keyLen: 32, maxmem: 128 * 1024 * 1024 };
+
+export function encryptPrivateKey(privateKeyPem: string, passphrase: string): EncryptedPrivateKey {
+  if (!passphrase || passphrase.length < 8) {
+    throw new Error('Passphrase must be at least 8 characters');
+  }
+  // Validate it really is an Ed25519 private key before encrypting.
+  const keyObj = createPrivateKey(privateKeyPem);
+  if (keyObj.asymmetricKeyType !== 'ed25519') throw new Error('Private key is not Ed25519');
+  const salt = randomBytes(16);
+  const iv = randomBytes(12);
+  const key = scryptSync(passphrase, salt, SCRYPT.keyLen, SCRYPT);
+  const cipher = createCipheriv('aes-256-gcm', key, iv);
+  const data = Buffer.concat([cipher.update(privateKeyPem, 'utf8'), cipher.final()]);
+  return {
+    format: 'zorvian-encrypted-private-key',
+    v: 1,
+    kdf: 'scrypt',
+    N: SCRYPT.N,
+    r: SCRYPT.r,
+    p: SCRYPT.p,
+    salt: salt.toString('base64'),
+    cipher: 'aes-256-gcm',
+    iv: iv.toString('base64'),
+    tag: cipher.getAuthTag().toString('base64'),
+    data: data.toString('base64'),
+  };
+}
+
+export function decryptPrivateKey(
+  encrypted: EncryptedPrivateKey | string,
+  passphrase: string,
+): string {
+  const env: EncryptedPrivateKey =
+    typeof encrypted === 'string' ? (JSON.parse(encrypted) as EncryptedPrivateKey) : encrypted;
+  if (!env || env.format !== 'zorvian-encrypted-private-key' || env.v !== 1) {
+    throw new Error('Not a Zorvian encrypted private key file');
+  }
+  if (env.kdf !== 'scrypt' || env.cipher !== 'aes-256-gcm') {
+    throw new Error('Unsupported encrypted key parameters');
+  }
+  const key = scryptSync(passphrase, Buffer.from(env.salt, 'base64'), SCRYPT.keyLen, {
+    N: env.N,
+    r: env.r,
+    p: env.p,
+    maxmem: SCRYPT.maxmem,
+  });
+  const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(env.iv, 'base64'));
+  decipher.setAuthTag(Buffer.from(env.tag, 'base64'));
+  let pem: string;
+  try {
+    pem = Buffer.concat([
+      decipher.update(Buffer.from(env.data, 'base64')),
+      decipher.final(),
+    ]).toString('utf8');
+  } catch {
+    throw new Error('Incorrect passphrase or corrupted key file');
+  }
+  const keyObj = createPrivateKey(pem); // throws if garbage slipped through
+  if (keyObj.asymmetricKeyType !== 'ed25519') throw new Error('Decrypted key is not Ed25519');
+  return pem;
+}
+
+// ---------------------------------------------------------------------------
+// License generation / parsing / verification
+// ---------------------------------------------------------------------------
+export interface GenerateLicenseInput {
+  businessId: string;
+  businessName: string;
+  ownerName: string;
+  deviceFingerprint: string;
+  deviceComponents?: Record<string, string> | string[];
+  type: LicenseType;
+  expiresAt?: string | null;
+  licenseId?: string;
+  issuedAt?: string;
+}
+
+export function generateLicense(input: GenerateLicenseInput, privateKeyPem: string): string {
+  if (!input.businessId?.trim()) throw new Error('businessId is required');
+  if (!input.businessName?.trim()) throw new Error('businessName is required');
+  if (!input.ownerName?.trim()) throw new Error('ownerName is required');
+  if (!/^[0-9a-f]{64}$/i.test(input.deviceFingerprint ?? '')) {
+    throw new Error('deviceFingerprint must be a 64-character hex sha256 fingerprint');
+  }
+  if (input.type === 'term') {
+    if (!input.expiresAt || Number.isNaN(Date.parse(input.expiresAt))) {
+      throw new Error('Term licenses require a valid expiresAt date');
+    }
+    if (Date.parse(input.expiresAt) <= Date.now()) {
+      throw new Error('expiresAt must be in the future');
+    }
+  }
+  const payload: LicensePayload = {
+    v: LICENSE_VERSION,
+    licenseId: input.licenseId ?? randomUUID(),
+    businessId: input.businessId.trim(),
+    businessName: input.businessName.trim(),
+    ownerName: input.ownerName.trim(),
+    deviceFingerprint: input.deviceFingerprint.toLowerCase(),
+    ...(input.deviceComponents ? { deviceComponents: input.deviceComponents } : {}),
+    type: input.type,
+    issuedAt: input.issuedAt ?? new Date().toISOString(),
+    expiresAt: input.type === 'lifetime' ? null : (input.expiresAt as string),
+  };
+  const payloadBytes = Buffer.from(canonicalJson(payload), 'utf8');
+  const signature = cryptoSign(null, payloadBytes, createPrivateKey(privateKeyPem));
+  return `${LICENSE_PREFIX}.${b64urlEncode(payloadBytes)}.${b64urlEncode(signature)}`;
+}
+
+export function parseLicense(key: string): { payload: LicensePayload; signature: Buffer } {
+  const cleaned = (key ?? '').trim().replace(/\s+/g, '');
+  const parts = cleaned.split('.');
+  if (parts.length !== 3 || parts[0] !== LICENSE_PREFIX) {
+    throw new Error('License key format is not recognised (expected ZORV1.<payload>.<signature>)');
+  }
+  let payload: LicensePayload;
+  try {
+    payload = JSON.parse(b64urlDecode(parts[1]).toString('utf8')) as LicensePayload;
+  } catch {
+    throw new Error('License payload is corrupted');
+  }
+  const signature = b64urlDecode(parts[2]);
+  if (signature.length !== 64) throw new Error('License signature has an invalid length');
+  return { payload, signature };
+}
+
+function componentHashes(
+  components: Record<string, string> | string[] | undefined,
+): string[] {
+  if (!components) return [];
+  const values = Array.isArray(components) ? components : Object.values(components);
+  return values.filter((v) => typeof v === 'string').map((v) => v.toLowerCase());
+}
+
+/**
+ * Device matching rules:
+ *  - Exact fingerprint match always passes (normal case; survives OS reinstall
+ *    because the fingerprint derives from hardware, not the OS install).
+ *  - Otherwise, if the license carries component hashes and the current device
+ *    supplies component hashes, at least 2 components must match (or the single
+ *    component, if the license only recorded one). This tolerates one hardware
+ *    identifier changing/disappearing (e.g. a BIOS serial reported differently
+ *    after a firmware update) without accepting a different machine.
+ *  - Anything else fails.
+ */
+export function deviceMatches(payload: LicensePayload, device: DeviceIdentity): boolean {
+  const expected = (payload.deviceFingerprint ?? '').toLowerCase();
+  const actual = (device.fingerprint ?? '').toLowerCase();
+  if (expected && actual && expected.length === actual.length) {
+    if (timingSafeEqual(Buffer.from(expected), Buffer.from(actual))) return true;
+  }
+  const licensed = componentHashes(payload.deviceComponents);
+  const current = new Set(componentHashes(device.components));
+  if (licensed.length === 0 || current.size === 0) return false;
+  const matches = licensed.filter((h) => current.has(h)).length;
+  return matches >= Math.min(2, licensed.length);
+}
+
+export interface VerifyOptions {
+  /** Override the embedded public key (License Generator / tests). */
+  publicKeyPem?: string;
+  /** Override "now" (tests). */
+  now?: Date;
+}
+
+/**
+ * Verify a license key offline.
+ * @param device  Current device identity, a bare fingerprint string, or null
+ *                to skip the device check (signature/expiry only — used by
+ *                the License Generator's validation tool).
+ */
+export function verifyLicense(
+  key: string,
+  device: DeviceIdentity | string | null,
+  options: VerifyOptions = {},
+): VerifyResult {
+  let payload: LicensePayload;
+  let signature: Buffer;
+  try {
+    ({ payload, signature } = parseLicense(key));
+  } catch (err) {
+    return { valid: false, reason: err instanceof Error ? err.message : 'Invalid license key' };
+  }
+
+  // Signature first: never trust payload fields before this passes. The signed
+  // bytes are the canonical JSON of the payload, so re-serialising the parsed
+  // payload must reproduce exactly what was signed.
+  let signatureOk = false;
+  try {
+    signatureOk = cryptoVerify(
+      null,
+      Buffer.from(canonicalJson(payload), 'utf8'),
+      createPublicKey(options.publicKeyPem ?? getEmbeddedPublicKeyPem()),
+      signature,
+    );
+  } catch {
+    signatureOk = false;
+  }
+  if (!signatureOk) {
+    return { valid: false, reason: 'License signature is invalid (key was not issued by the vendor or has been tampered with)' };
+  }
+
+  if (payload.v !== LICENSE_VERSION) {
+    return { valid: false, reason: `Unsupported license version: ${String(payload.v)}`, payload };
+  }
+  if (!payload.licenseId || !payload.businessId || !payload.deviceFingerprint) {
+    return { valid: false, reason: 'License payload is incomplete', payload };
+  }
+  if (payload.type !== 'lifetime' && payload.type !== 'term') {
+    return { valid: false, reason: 'License type is not recognised', payload };
+  }
+  const now = options.now ?? new Date();
+  if (payload.type === 'term') {
+    if (!payload.expiresAt || Number.isNaN(Date.parse(payload.expiresAt))) {
+      return { valid: false, reason: 'Term license has no valid expiry date', payload };
+    }
+    if (Date.parse(payload.expiresAt) <= now.getTime()) {
+      return { valid: false, reason: `License expired on ${payload.expiresAt.slice(0, 10)}`, payload };
+    }
+  }
+
+  if (device !== null) {
+    const identity: DeviceIdentity =
+      typeof device === 'string' ? { fingerprint: device } : device;
+    if (!deviceMatches(payload, identity)) {
+      return {
+        valid: false,
+        reason: 'This license was issued for a different device',
+        payload,
+      };
+    }
+  }
+
+  return { valid: true, payload };
+}
