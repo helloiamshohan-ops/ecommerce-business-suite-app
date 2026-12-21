@@ -1,7 +1,13 @@
 import type { Row } from './types';
-import { normalizeDigits } from './i18n/translate';
+import {
+  normalizeDigits, formatDateLang, formatDateTimeLang, formatTimeLang,
+  getFormatSettings, setFormatSettings, subscribeFormatSettings,
+  type FormatSettings,
+} from './i18n/translate';
+import { call, getToken } from './api';
 
-export { normalizeDigits };
+export { normalizeDigits, getFormatSettings, setFormatSettings, subscribeFormatSettings };
+export type { FormatSettings };
 
 /** First defined value among candidate keys (tolerates camelCase / snake_case rows). */
 export function v(row: Row | null | undefined, ...keys: string[]): any {
@@ -26,23 +32,119 @@ export const parseNum = (v: any): number => parseFloat(normalizeDigits(String(v 
 /** Phone input -> Western digits for storage/search (display unchanged until saved). */
 export const normalizePhone = (v: any): string => normalizeDigits(String(v ?? ''));
 
-export function fmtMoney(paisa: any): string {
-  const t = toTaka(paisa);
-  return '৳' + t.toLocaleString('en-IN', { minimumFractionDigits: t % 1 === 0 ? 0 : 2, maximumFractionDigits: 2 });
+// --- Regional format settings refresh (DA-011) ---------------------------
+// App/Admin do not (yet) push settings into the formatters, so utils
+// lazily pulls settings.get itself: the first formatter call after login
+// (and at most once per 10s thereafter, 5min backoff on failure, e.g. a
+// role without settings.view) refreshes the store in i18n/translate.
+// LanguageProvider subscribes, so a changed setting re-renders the UI;
+// setFormatSettings() is also exported for App/Admin to call directly
+// after settings.update (one line) — that remains the cleaner wiring.
+let formatRefreshAt = 0;
+let formatRefreshInFlight = false;
+export function refreshFormatSettings(force = false): void {
+  if (typeof window === 'undefined' || formatRefreshInFlight) return;
+  const now = Date.now();
+  if (!force && now < formatRefreshAt) return;
+  let token: string | null = null;
+  try { token = getToken(); } catch { return; }
+  if (!token) return; // not signed in yet; a later formatter call retries
+  formatRefreshInFlight = true;
+  formatRefreshAt = now + 10_000;
+  call('settings.get', {})
+    .then((cfg: any) => { if (cfg && typeof cfg === 'object') setFormatSettings(cfg); })
+    .catch(() => { formatRefreshAt = Date.now() + 5 * 60_000; })
+    .finally(() => { formatRefreshInFlight = false; });
 }
-export const fmtNum = (n: any) => (Number(n) || 0).toLocaleString('en-IN');
 
+// --- Money (DA-009 / DA-010) ---------------------------------------------
+// ONE convention, screen and print alike: sign BEFORE the symbol
+// (-৳1,234), South-Asian grouping, and a fixed decimal policy:
+//   * whole taka never shows decimals (৳4,400, not ৳4,400.00);
+//   * exact paisa shows 2dp (৳1,234.56) when decimalPrecision is 2
+//     (the default), and rounds to whole taka when it is 0;
+//   * computed non-integer paisa (chart-axis fractions, unrounded
+//     averages) always rounds to whole taka, so an axis/average never
+//     sits at ৳15,278.36 beside whole-taka figures — use
+//     fmtMoneyWhole() for averages/axis/KPI summaries explicitly;
+//   * missing data (null/undefined/''/NaN) renders '—', never a fake
+//     ৳0 masking an absent aggregate (DA-010). A real zero is ৳0.
+export interface FmtMoneyOpts {
+  /** Force whole-taka display (axis, averages, summaries). */
+  whole?: boolean;
+  /** Override the decimal-places setting for this call. */
+  decimals?: 0 | 2;
+}
+
+function moneyValue(paisa: any): number | null {
+  if (paisa === null || paisa === undefined || paisa === '' || typeof paisa === 'boolean') {
+    return null;
+  }
+  const n = Number(paisa);
+  return Number.isFinite(n) ? n : null;
+}
+
+const groupTaka = (taka: number, decimals: 0 | 2): string =>
+  taka.toLocaleString('en-IN', {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  });
+
+export function fmtMoney(paisa: any, opts: FmtMoneyOpts = {}): string {
+  refreshFormatSettings();
+  const n = moneyValue(paisa);
+  if (n === null) return '—';
+  const precision = opts.decimals ?? getFormatSettings().decimalPrecision;
+  const whole = opts.whole === true || precision === 0 || !Number.isInteger(n);
+  if (whole) {
+    const taka = Math.round(Math.abs(n) / 100);
+    return `${n < 0 && taka !== 0 ? '-' : ''}৳${groupTaka(taka, 0)}`;
+  }
+  const abs = Math.abs(n);
+  const taka = Math.floor(abs / 100);
+  const rem = abs % 100;
+  const sign = n < 0 ? '-' : '';
+  return rem === 0
+    ? `${sign}৳${groupTaka(taka, 0)}`
+    : `${sign}৳${groupTaka(taka, 0)}.${String(rem).padStart(2, '0')}`;
+}
+
+/** Whole-taka money for chart axes, averages and summary KPIs (DA-009). */
+export const fmtMoneyWhole = (paisa: any): string => fmtMoney(paisa, { whole: true });
+/** Alias for chart axis labels. */
+export const fmtMoneyAxis = fmtMoneyWhole;
+
+/** Signed money with the sign before ৳ (+৳1,234 / −৳1,234); missing
+ *  data stays a bare '—' (no dangling +/−). For in/out ledgers. */
+export function fmtMoneySigned(paisa: any, direction?: 'in' | 'out' | string): string {
+  const n = moneyValue(paisa);
+  if (n === null) return '—';
+  if (direction === 'out') return `−${fmtMoney(Math.abs(n))}`;
+  if (direction === 'in') return `+${fmtMoney(Math.abs(n))}`;
+  return n < 0 ? `−${fmtMoney(Math.abs(n))}` : `+${fmtMoney(n)}`;
+}
+
+/** Count/quantity display; missing data is '—', not a fake 0. */
+export const fmtNum = (n: any): string => {
+  const v = moneyValue(n);
+  return v === null ? '—' : v.toLocaleString('en-IN');
+};
+
+// --- Dates (DA-011 / DA-012) ---------------------------------------------
+// Screen dates follow the Regional date/time-format settings via
+// i18n/translate (formatDateLang is the language-aware entry point for
+// components; these keep the historical English-default signatures).
 export function fmtDate(d: any): string {
-  if (!d) return '—';
-  const dt = new Date(d);
-  if (isNaN(dt.getTime())) return String(d);
-  return dt.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+  refreshFormatSettings();
+  return formatDateLang('en', d);
+}
+export function fmtTime(d: any): string {
+  refreshFormatSettings();
+  return formatTimeLang('en', d);
 }
 export function fmtDateTime(d: any): string {
-  if (!d) return '—';
-  const dt = new Date(d);
-  if (isNaN(dt.getTime())) return String(d);
-  return dt.toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  refreshFormatSettings();
+  return formatDateTimeLang('en', d);
 }
 export const todayISO = () => new Date().toISOString().slice(0, 10);
 export function daysAgoISO(days: number): string {

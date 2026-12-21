@@ -15,14 +15,19 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { SCHEMA_VERSION, tx, type Db } from './db';
+import {
+  SCHEMA_VERSION, tx, internalTrackingIdForOrderCode, type Db,
+} from './db';
 import { ApiError, hashPassword, id } from './helpers';
 import { MODULES, SEED_ROLES } from '../shared/permissions';
 import type { OrderStatus } from '../shared/types';
 
 // v2: courier settlements now increase orders.paid_paisa (Track C), so
 // demo databases seeded by v1 must reseed to stay consistent.
-export const DEMO_SEED_VERSION = 2;
+// v3: demo orders/shipments carry internal tracking IDs (Track G).
+// v4: canonical payment methods (bank/upay/card/other_mfs), Upay/Card
+// accounts + transactions, expanded income categories, display-text notes.
+export const DEMO_SEED_VERSION = 4;
 export const DEMO_VIEWER_USERNAME = 'demo';
 
 // ---------------------------------------------------------------------------
@@ -289,8 +294,10 @@ function seed(db: Db): DemoSeedSummary {
   const accountIds = new Map<string, string>();
   const accountBalance = new Map<string, number>();
   const opening: [string, string, number][] = [
-    ['Cash', 'cash', 80000], ['Bank', 'bank', 650000], ['bKash', 'mobile_banking', 45000],
-    ['Nagad', 'mobile_banking', 25000], ['Rocket', 'mobile_banking', 10000],
+    ['Cash', 'cash', 80000], ['Bank', 'bank', 650000], ['Card', 'bank', 30000],
+    ['bKash', 'mobile_banking', 45000], ['Nagad', 'mobile_banking', 25000],
+    ['Rocket', 'mobile_banking', 10000], ['Upay', 'mobile_banking', 8000],
+    ['Other MFS', 'mobile_banking', 5000],
   ];
   for (const [name, type, openingTk] of opening) {
     const accountId = id();
@@ -302,8 +309,8 @@ function seed(db: Db): DemoSeedSummary {
   }
   const accountForMethod = (method: string): string => {
     const byMethod: Record<string, string> = {
-      cash: 'Cash', bank_transfer: 'Bank', bkash: 'bKash', nagad: 'Nagad',
-      rocket: 'Rocket', mobile_banking: 'bKash', card: 'Bank',
+      cash: 'Cash', bank: 'Bank', bkash: 'bKash', nagad: 'Nagad',
+      rocket: 'Rocket', upay: 'Upay', card: 'Card', other_mfs: 'Other MFS',
     };
     return byMethod[method] ?? 'Cash';
   };
@@ -410,7 +417,8 @@ function seed(db: Db): DemoSeedSummary {
     run('INSERT INTO expense_categories(id,name,created_at) VALUES(?,?,?)', catId, name, isoOf(60, 10));
   }
   const incomeCatIds = new Map<string, string>();
-  for (const name of ['Sales', 'Delivery Charge', 'Other Income', 'Settlement Difference']) {
+  for (const name of ['Sales', 'Delivery Charge', 'Commission', 'Supplier Cashback',
+    'Other Income', 'Settlement Difference']) {
     const catId = id();
     incomeCatIds.set(name, catId);
     run('INSERT INTO income_categories(id,name,created_at) VALUES(?,?,?)', catId, name, isoOf(60, 10));
@@ -562,7 +570,7 @@ function seed(db: Db): DemoSeedSummary {
       .map((p) => ({ p, qty: p.spec.initialQty, unitCost: T(p.spec.costTk) }));
     if (lines.length) {
       createPurchase(s, lines, 60 - s, 0.72 + rng() * 0.28,
-        s === 3 ? 'bkash' : 'bank_transfer', 'Initial stock purchase');
+        s === 3 ? 'bkash' : 'bank', 'Initial stock purchase');
     }
   }
   // Restocks of popular lines at slightly varying cost (extra FIFO layers).
@@ -575,7 +583,7 @@ function seed(db: Db): DemoSeedSummary {
     createPurchase(supplierIdx, chosen.map((p) => ({
       p, qty: ri(6, 12),
       unitCost: T(Math.round(p.spec.costTk * (0.96 + rng() * 0.08))),
-    })), daysAgo, 0.5 + rng() * 0.4, pick(['bank_transfer', 'bank_transfer', 'bkash']), 'Restock purchase');
+    })), daysAgo, 0.5 + rng() * 0.4, pick(['bank', 'bank', 'bkash']), 'Restock purchase');
   }
   // Later part-payments against supplier dues.
   for (const purchase of purchases.filter((p) => p.total - p.paid > T(5000)).slice(0, 5)) {
@@ -583,7 +591,7 @@ function seed(db: Db): DemoSeedSummary {
     const amount = Math.min(due, T(ri(80, 250) * 100));
     const daysAgo = Math.max(1, purchase.daysAgo - ri(6, 20));
     recordPayment({ direction: 'out', partyType: 'supplier', partyId: purchase.supplierId,
-      purchaseId: purchase.id, amount, method: pick(['bank_transfer', 'bank_transfer', 'bkash']),
+      purchaseId: purchase.id, amount, method: pick(['bank', 'bank', 'bkash']),
       note: 'Supplier payment', daysAgo, userId: accountantId, ledgerCategory: 'supplier_payment' });
     purchase.paid += amount;
     audit(accountantId, 'purchases.pay', 'purchases', purchase.id, daysAgo);
@@ -690,8 +698,8 @@ function seed(db: Db): DemoSeedSummary {
       else if (roll < 0.35) advance = delivery; // delivery-charge advance via bKash
       else if (roll < 0.82) advance = Math.round(total * (0.3 + rng() * 0.3) / 1000) * 1000;
       else advance = total; // fully prepaid
-      if (advance > 0 && method === 'cod') method = pick(['bkash', 'bkash', 'nagad', 'cash']);
-      if (advance === total && method === 'cod') method = pick(['bkash', 'nagad', 'bank_transfer']);
+      if (advance > 0 && method === 'cod') method = pick(['bkash', 'bkash', 'nagad', 'upay', 'cash']);
+      if (advance === total && method === 'cod') method = pick(['bkash', 'nagad', 'bank', 'card']);
     }
 
     orderSeq += 1;
@@ -704,11 +712,13 @@ function seed(db: Db): DemoSeedSummary {
       : null;
     run(`INSERT INTO orders(id,code,customer_id,status,date,phone,alt_phone,address,subtotal_paisa,
           discount_paisa,delivery_charge_paisa,total_paisa,advance_paisa,paid_paisa,cogs_paisa,
-          revenue_recognized,delivered_at,payment_method,courier_id,tracking_id,notes,instructions,
+          revenue_recognized,delivered_at,payment_method,courier_id,tracking_id,
+          internal_tracking_id,notes,instructions,
           user_id,created_at,updated_at)
-         VALUES(?,?,?,?,?,?,NULL,?,?,?,?,?,?,0,0,0,NULL,?,?,?,?,?,?,?,?)`,
+         VALUES(?,?,?,?,?,?,NULL,?,?,?,?,?,?,0,0,0,NULL,?,?,?,?,?,?,?,?,?)`,
       orderId, code, customer.id, 'pending', dateOf(daysAgo), customer.phone, customer.address,
       subtotal, discountTotal, delivery, total, advance, method, courierId, trackingId,
+      internalTrackingIdForOrderCode(code),
       opts.notes ?? (chance(0.25) ? pick([
         'Customer asked to call before delivery.', 'Ordered via Facebook page.',
         'Gift order — no price on parcel.', 'Repeat customer.']) : null),
@@ -785,11 +795,13 @@ function seed(db: Db): DemoSeedSummary {
         : status === 'in_transit' ? 'in_transit'
         : status === 'shipped' ? 'shipped' : 'pending';
       const cod = Math.max(0, total - state.paid);
-      run(`INSERT INTO shipments(id,order_id,courier_id,tracking_id,delivery_charge_paisa,courier_charge_paisa,
+      run(`INSERT INTO shipments(id,order_id,courier_id,tracking_id,internal_tracking_id,
+            delivery_charge_paisa,courier_charge_paisa,
             cod_amount_paisa,settled_amount_paisa,status,collection_status,settlement_status,notes,
             shipped_at,delivered_at,created_at,updated_at)
-           VALUES(?,?,?,?,?,?,?,0,?,?,?,?,?,?,?,?)`,
-        shipmentId, orderId, courierId, trackingId, delivery, courierCharge, cod, shipStatus,
+           VALUES(?,?,?,?,?,?,?,?,0,?,?,?,?,?,?,?,?)`,
+        shipmentId, orderId, courierId, trackingId, internalTrackingIdForOrderCode(code),
+        delivery, courierCharge, cod, shipStatus,
         status === 'delivered' || status === 'returned'
           ? (cod > 0 ? 'pending' : 'collected') : 'pending',
         'pending', null,
@@ -916,7 +928,7 @@ function seed(db: Db): DemoSeedSummary {
       const settlementId = id();
       const settleDaysAgo = Math.max(0,
         Math.min(...batch.map((s) => s.deliveredDaysAgo)) - ri(2, 4));
-      const method = pick(['bank_transfer', 'bank_transfer', 'bkash', 'cash']);
+      const method = pick(['bank', 'bank', 'bkash', 'cash']);
       run(`INSERT INTO settlements(id,courier_id,amount_paisa,expected_paisa,difference_paisa,method,account_id,date,note,user_id,created_at)
            VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
         settlementId, courierId, amount, expected, shortfall, method,
@@ -1055,7 +1067,7 @@ function seed(db: Db): DemoSeedSummary {
     run(`INSERT INTO expenses(id,category_id,amount_paisa,account_id,method,date,note,ref_type,ref_id,user_id,created_at)
          VALUES(?,?,?,NULL,'adjustment',?,?,?,?,?,?)`,
       id(), expenseCatIds.get('Damage'), cost, dateOf(9),
-      `damage: ${damageProduct.spec.name} × 2`, 'inventory', damageProduct.id,
+      `Damaged: ${damageProduct.spec.name} × 2`, 'inventory', damageProduct.id,
       warehouseId, isoOf(9, 13));
     audit(warehouseId, 'inventory.adjust', 'inventory', damageProduct.id, 9);
   }
@@ -1078,10 +1090,10 @@ function seed(db: Db): DemoSeedSummary {
       'expenses', expenseId, note, daysAgo, accountantId);
     expenseCount += 1;
   };
-  addExpense('Rent', 10000, 'bank_transfer', 54, 'Office/warehouse rent — Mirpur');
-  addExpense('Rent', 10000, 'bank_transfer', 24, 'Office/warehouse rent — Mirpur');
-  addExpense('Salary', 29000, 'bank_transfer', 50, 'Staff salaries');
-  addExpense('Salary', 29000, 'bank_transfer', 20, 'Staff salaries');
+  addExpense('Rent', 8000, 'bank', 54, 'Office/warehouse rent — Mirpur');
+  addExpense('Rent', 8000, 'bank', 24, 'Office/warehouse rent — Mirpur');
+  addExpense('Salary', 26000, 'bank', 50, 'Staff salaries');
+  addExpense('Salary', 26000, 'bank', 20, 'Staff salaries');
   for (let w = 0; w < 8; w++) {
     addExpense('Advertising', ri(8, 15) * 100, 'bkash', 52 - w * 7, 'Facebook page boosting');
   }
@@ -1111,10 +1123,13 @@ function seed(db: Db): DemoSeedSummary {
       'income', incomeId, note, daysAgo, accountantId);
     incomeCount += 1;
   };
-  addIncome('Other Income', 3500, 'bkash', 29, 'Wholesale referral commission');
+  addExpense('Advertising', 2400, 'card', 9, 'Facebook ads — card payment');
+  addExpense('Internet', 1200, 'upay', 3, 'Broadband bill — Upay');
+  addIncome('Commission', 3500, 'bkash', 29, 'Wholesale referral commission');
   addIncome('Delivery Charge', 1800, 'cash', 17, 'Extra delivery charges collected');
-  addIncome('Other Income', 2200, 'bank_transfer', 6, 'Supplier cashback');
-  addIncome('Other Income', 4500, 'bank_transfer', 38, 'Supplier volume rebate');
+  addIncome('Supplier Cashback', 2200, 'bank', 6, 'Supplier cashback');
+  addIncome('Supplier Cashback', 4500, 'bank', 38, 'Supplier volume rebate');
+  addIncome('Other Income', 1500, 'upay', 4, 'Upay cashback received');
 
   // ---- notes -------------------------------------------------------------------------
   const notes: [string, string, number][] = [
@@ -1144,7 +1159,7 @@ function seed(db: Db): DemoSeedSummary {
     run('UPDATE accounts SET balance_paisa=? WHERE id=?', accountBalance.get(name), accountId);
   }
   const settings: Record<string, unknown> = {
-    currency: 'BDT', currencySymbol: '৳', dateFormat: 'DD/MM/YYYY', theme: 'light',
+    currency: 'BDT', currencySymbol: '৳', dateFormat: 'DD MMM YYYY', theme: 'light',
     printHeader: 'Nokshi Online Shop — Dhaka',
     printFooter: 'Thank you for shopping with Nokshi Online Shop.',
     returnPolicy: '7-day easy exchange for manufacturing defects. Keep the invoice.',

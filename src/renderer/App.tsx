@@ -1,13 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   BadgeCheck, BarChart3, Bell, Boxes, Building2, ChevronRight, ClipboardList, Command, Copy, DatabaseBackup,
   Eye, HandCoins, Info, KeyRound, Keyboard, LayoutDashboard, LogOut, Moon, Package, Plus, Printer, Receipt,
   RotateCcw, Search, Settings as SettingsIcon, ShieldCheck, ShoppingBag, Sun, TrendingUp, Truck,
-  UserRound, Users, Wallet, Landmark, WifiOff,
+  UserRound, Users, Wallet, Landmark, WifiOff, X,
 } from 'lucide-react';
 import { call, getToken, setToken } from './api';
 import { Ctx } from './context';
-import { ErrorBox, Field, Modal, SearchInput, Spinner, UiProvider, useAction, useUi } from './components/ui';
+import { DensityToggle, ErrorBox, Field, Modal, SearchInput, Spinner, UiProvider, useAction, useUi } from './components/ui';
 import Dashboard from './pages/Dashboard';
 import Orders from './pages/Orders';
 import { Inventory, Products } from './pages/Catalog';
@@ -17,7 +17,7 @@ import { Accounting, Expenses, Income, Payments } from './pages/Finance';
 import { Reports, Returns } from './pages/ReturnsReports';
 import { About, Notifications, Settings, Users as UsersPage } from './pages/Admin';
 import type { Me, SystemStatus } from './types';
-import { asRows, canDo, fmtMoney, nameOf, normalizePhone, v } from './utils';
+import { asRows, canDo, fmtMoney, nameOf, normalizePhone, setFormatSettings, v } from './utils';
 import { LanguageSwitcher, enumLabel, translate, useI18n, type TranslationKey } from './i18n';
 import type { Row } from './types';
 
@@ -83,17 +83,67 @@ const matchesBoth = (q: string, ...keys: TranslationKey[]) =>
   !q || keys.some((k) => translate('en', k).toLowerCase().includes(q)
     || translate('bn', k).toLowerCase().includes(q));
 
-/** Geometric gold Z, mirroring build/icon.svg. Business logo replaces it when set. */
-export function BrandMark({ size = 26, logo }: { size?: number; logo?: string | null }) {
+/** DA-002: human order code only — the DTO field is `code` (lists render
+ *  ORD-00061 from it); never fall back to the raw UUID `id`. */
+const orderLabel = (o: Row) => {
+  const code = v(o, 'code', 'orderCode', 'order_code', 'orderNo', 'order_no');
+  const cust = v(o, 'customerName', 'customer_name');
+  return [code ? `#${code}` : null, cust].filter(Boolean).join(' · ') || '—';
+};
+
+/**
+ * Brand mark: inline SVG identical to build/icon.svg (the EXE/taskbar icon) —
+ * same 512 viewBox, emerald tile, sheen, hairline frames, split-ribbon gold Z
+ * paths and gradient stops, so in-app and external identity match exactly.
+ * Gradient ids are per-instance (useId) so multiple marks never collide.
+ * Size: the .brand-mark box is sized by CSS (sidebar 44px / auth 54px /
+ * compact 40px); pass `size` only for standalone use (loading screen).
+ * A business logo replaces the mark when set.
+ */
+export function BrandMark({ size, logo }: { size?: number; logo?: string | null }) {
+  const uid = useId().replace(/[^a-zA-Z0-9]/g, '');
+  const box = size ? { width: size, height: size } : undefined;
   if (logo) return (
-    <div className="brand-mark has-logo" aria-hidden="true">
+    <div className="brand-mark has-logo" style={box} aria-hidden="true">
       <img src={logo} alt="" className="brand-logo-img" />
     </div>);
   return (
-    <div className="brand-mark" aria-hidden="true">
-      <svg width={size} height={size} viewBox="0 0 512 512" fill="none">
-        <path d="M150 150 H362 L196 362 H362" stroke="currentColor" strokeWidth="66"
-          strokeLinecap="round" strokeLinejoin="round" />
+    <div className="brand-mark brand-mark-icon" aria-hidden="true" style={box}>
+      <svg viewBox="0 0 512 512" role="img" aria-label="Zorvian Commerce Suite"
+        style={{ width: '100%', height: '100%', display: 'block',
+          filter: 'drop-shadow(0 6px 14px rgba(0, 0, 0, 0.35))' }}>
+        <defs>
+          <linearGradient id={`${uid}-bg`} x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stopColor="#0E7A5C" />
+            <stop offset="0.45" stopColor="#065F46" />
+            <stop offset="0.78" stopColor="#04382A" />
+            <stop offset="1" stopColor="#02231A" />
+          </linearGradient>
+          <linearGradient id={`${uid}-goldTop`} x1="0" y1="0" x2="0.35" y2="1">
+            <stop offset="0" stopColor="#FFE9A8" />
+            <stop offset="0.45" stopColor="#F3C94E" />
+            <stop offset="1" stopColor="#D99A22" />
+          </linearGradient>
+          <linearGradient id={`${uid}-goldBottom`} x1="0" y1="0" x2="0.35" y2="1">
+            <stop offset="0" stopColor="#E8B33C" />
+            <stop offset="0.55" stopColor="#C98A1B" />
+            <stop offset="1" stopColor="#9A6508" />
+          </linearGradient>
+          <linearGradient id={`${uid}-sheen`} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stopColor="#FFFFFF" stopOpacity="0.18" />
+            <stop offset="0.42" stopColor="#FFFFFF" stopOpacity="0" />
+          </linearGradient>
+        </defs>
+        <rect x="16" y="16" width="480" height="480" rx="112" fill={`url(#${uid}-bg)`} />
+        <rect x="16" y="16" width="480" height="480" rx="112" fill={`url(#${uid}-sheen)`} />
+        <rect x="31" y="31" width="450" height="450" rx="98" fill="none"
+          stroke="#E8B33C" strokeOpacity="0.38" strokeWidth="3" />
+        <rect x="17.5" y="17.5" width="477" height="477" rx="110" fill="none"
+          stroke="#FFFFFF" strokeOpacity="0.14" strokeWidth="3" />
+        <path d="M150 128 H362 L384 150 V196 L319 246 H219 L284 196 H128 V150 Z"
+          fill={`url(#${uid}-goldTop)`} />
+        <path d="M293 266 L228 316 H384 V362 L362 384 H150 L128 362 V316 L193 266 Z"
+          fill={`url(#${uid}-goldBottom)`} />
       </svg>
     </div>
   );
@@ -134,7 +184,7 @@ function AuthLayout({ wide, tagline, children, logo }: {
       <div className={`auth-shell ${wide ? 'wide' : ''}`}>
         <aside className="auth-brand">
           <div className="brand">
-            <BrandMark size={32} logo={logo} />
+            <BrandMark logo={logo} />
             <div className="brand-text"><b>Zorvian</b><span>Commerce Suite</span></div>
           </div>
           <div className="auth-tagline">{tagline}</div>
@@ -163,16 +213,19 @@ function Activation({ status, onDone }: { status: SystemStatus; onDone: () => vo
       <h1>{t('activation.activate')}</h1>
       <p className="auth-sub">{t('auth.activationSub')}</p>
       <label>{t('activation.deviceId')}</label>
-      <div className="row" style={{ marginBottom: 18, alignItems: 'stretch' }}>
+      <div className="row device-id-row">
         <div className="device-id grow">{status.deviceId}</div>
-        <button className="btn outline" onClick={() => { navigator.clipboard?.writeText(status.deviceId); toast(t('auth.deviceIdCopied')); }}>
+        <button className="btn outline device-id-copy" onClick={() => { navigator.clipboard?.writeText(status.deviceId); toast(t('auth.deviceIdCopied')); }}>
           <Copy size={15} /> {t('common.copy')}</button>
       </div>
       <Field label={t('auth.licenceKey')} hint={t('auth.licenceKeyHint')}>
-        <textarea value={licenseKey} placeholder="ZORV1.…" onChange={(e) => setLicenseKey(e.target.value)} />
+        <textarea value={licenseKey} placeholder="ZORV1.…" spellCheck={false} autoComplete="off"
+          autoCapitalize="off" onChange={(e) => setLicenseKey(e.target.value)} />
       </Field>
+      {!licenseKey.trim() && <p className="auth-hint">{t('auth.licenceKeyHint')}</p>}
       <button className="btn primary"
         disabled={busy || !licenseKey.trim()}
+        title={!licenseKey.trim() ? t('auth.licenceKeyHint') : undefined}
         onClick={() => run(async () => {
           await call('system.activate', { licenseKey: licenseKey.trim() });
           onDone();
@@ -222,12 +275,11 @@ function Setup({ onDone }: { onDone: () => void }) {
       </div>
       <div className="section-title">{t('setup.ownerAccount')}</div>
       <div className="form-grid">
-        <Field label={`${t('setup.adminUsername')} *`}><input value={f.adminUsername} onChange={(e) => set('adminUsername', e.target.value)} /></Field>
-        <span />
+        <div className="span2"><Field label={`${t('setup.adminUsername')} *`}><input value={f.adminUsername} onChange={(e) => set('adminUsername', e.target.value)} /></Field></div>
         <Field label={`${t('setup.adminPassword')} *`} hint={t('setup.passwordHint')}>
           <input type="password" value={f.adminPassword}
             onChange={(e) => set('adminPassword', e.target.value)} /></Field>
-        <Field label={`${t('setup.confirmPassword')} *`}><input type="password" value={f.confirm}
+        <Field label={`${t('setup.confirmPassword')} *`} hint={'\u00a0'}><input type="password" value={f.confirm}
           onChange={(e) => set('confirm', e.target.value)} /></Field>
       </div>
       <button className="btn primary" disabled={busy} onClick={submit}>
@@ -284,6 +336,11 @@ function CommandPalette({ items, query, setQuery, searching, onClose }: {
   const inputRef = useRef<HTMLInputElement>(null);
   useEffect(() => { inputRef.current?.focus(); }, []);
   useEffect(() => { setHi(0); }, [query, items.length]);
+  const listRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    listRef.current?.querySelectorAll('.palette-item')[hi]
+      ?.scrollIntoView({ block: 'nearest' });
+  }, [hi]);
   const pick = (it: PaletteItem) => { if (it.disabled) return; onClose(); it.run(); };
   return (
     <div className="overlay palette-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
@@ -301,7 +358,7 @@ function CommandPalette({ items, query, setQuery, searching, onClose }: {
             }} />
           <span className="kbd">Esc</span>
         </div>
-        <div className="palette-list" role="listbox" aria-label={t('app.commands')}>
+        <div className="palette-list" role="listbox" aria-label={t('app.commands')} ref={listRef}>
           {searching && query.trim().length >= 2 && <div className="picker-note">{t('app.searchingRecords')}</div>}
           {items.length === 0 && !searching && (
             <div className="picker-note">{t('app.paletteNoMatch', { query: query.trim() })}</div>)}
@@ -313,8 +370,10 @@ function CommandPalette({ items, query, setQuery, searching, onClose }: {
                 className={`palette-item ${i === hi ? 'active' : ''}`}
                 onMouseEnter={() => setHi(i)} onClick={() => pick(it)}>
                 <span className="nav-ic palette-ic"><it.icon size={16} /></span>
-                <span className="grow" style={{ textAlign: 'left' }}>{it.label}
-                  {it.sub && <span className="picker-sub" style={{ display: 'block' }}>{it.sub}</span>}</span>
+                <span className="grow" style={{ textAlign: 'left', minWidth: 0, overflow: 'hidden',
+                  textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{it.label}
+                  {it.sub && <span className="picker-sub" style={{ display: 'block', overflow: 'hidden',
+                    textOverflow: 'ellipsis' }}>{it.sub}</span>}</span>
                 {it.disabled && <span className="badge gold">{t('demo.badge')}</span>}
                 {i === hi && !it.disabled && <span className="kbd">Enter</span>}
               </button>
@@ -355,6 +414,10 @@ function Shell() {
   const [page, setPage] = useState('dashboard');
   const [theme, setTheme] = useState(() => localStorage.getItem('zorvian.theme') || 'light');
   const [globalSearch, setGlobalSearch] = useState('');
+  // DA-029: only an *applied* search filters page lists. Typing in the
+  // topbar/palette must not silently filter the page underneath; applying
+  // (pick a result / Enter) shows a visible chip with a clear control.
+  const [appliedSearch, setAppliedSearch] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchResults, setSearchResults] = useState<{ orders: Row[]; products: Row[]; customers: Row[] }>(
     { orders: [], products: [], customers: [] });
@@ -410,6 +473,7 @@ function Shell() {
     let live = true;
     call('settings.get', {}).then((cfg: Row) => {
       if (!live) return;
+      setFormatSettings(cfg);
       const url = logoFrom(status, cfg);
       if (url) setLogoOverride(url);
       try {
@@ -482,9 +546,9 @@ function Shell() {
   }, [searchOpen]);
 
   const ctx = useMemo(() => status && me ? {
-    me, status, can, nav: setPage, refreshStatus, globalSearch, newOrderSignal,
+    me, status, can, nav: setPage, refreshStatus, globalSearch: appliedSearch, newOrderSignal,
     demo, readOnly, logoDataUrl, setLogoDataUrl: setLogoOverride, quickCreate,
-  } : null, [me, status, can, refreshStatus, globalSearch, newOrderSignal, demo, readOnly, logoDataUrl, quickCreate]);
+  } : null, [me, status, can, refreshStatus, appliedSearch, newOrderSignal, demo, readOnly, logoDataUrl, quickCreate]);
 
   if (statusError && !status) return (
     <AuthLayout tagline={<em>{t('auth.taglineError')}</em>}>
@@ -497,8 +561,8 @@ function Shell() {
     </AuthLayout>);
   if (!status) return (
     <div className="auth">
-      <div style={{ display: 'grid', placeItems: 'center', gap: 6 }}>
-        <BrandMark size={34} />
+      <div className="auth-loading">
+        <BrandMark size={56} />
         <Spinner />
       </div>
     </div>);
@@ -540,12 +604,15 @@ function Shell() {
         sub: locked ? t('demo.disabled') : undefined, icon: a.icon, disabled: locked, run: a.run }))),
     ...(q.length >= 2 ? [
       ...searchResults.orders.map((o) => ({ id: `o-${o.id}`, group: t('nav.orders'),
-        label: `#${v(o, 'orderNo', 'order_no', 'id')} · ${v(o, 'customerName', 'customer_name') ?? ''}`,
-        sub: fmtMoney(v(o, 'totalPaisa', 'total_paisa')), icon: ClipboardList, run: () => setPage('orders') })),
+        label: orderLabel(o),
+        sub: fmtMoney(v(o, 'totalPaisa', 'total_paisa')), icon: ClipboardList,
+        run: () => { setAppliedSearch(String(v(o, 'code', 'orderCode', 'order_code') ?? paletteQuery.trim())); setPage('orders'); } })),
       ...searchResults.products.map((p) => ({ id: `p-${p.id}`, group: t('nav.products'), label: nameOf(p),
-        sub: String(v(p, 'sku') ?? ''), icon: Package, run: () => setPage('products') })),
+        sub: String(v(p, 'sku') ?? ''), icon: Package,
+        run: () => { setAppliedSearch(nameOf(p)); setPage('products'); } })),
       ...searchResults.customers.map((c) => ({ id: `c-${c.id}`, group: t('nav.customers'), label: nameOf(c),
-        sub: String(v(c, 'phone') ?? ''), icon: UserRound, run: () => setPage('customers') })),
+        sub: String(v(c, 'phone') ?? ''), icon: UserRound,
+        run: () => { setAppliedSearch(String(v(c, 'phone') ?? nameOf(c))); setPage('customers'); } })),
     ] : []),
   ];
 
@@ -576,6 +643,7 @@ function Shell() {
               );
             })}
           </nav>
+          <div className="side-density"><DensityToggle /></div>
           <div className="side-card">
             <div className="side-biz">
               {logoDataUrl
@@ -589,7 +657,7 @@ function Shell() {
             </div>
             <div className="side-meta">
               <span className="pill-dot" />
-              <span>{t('demo.modeSuffix', { mode: modeLabel })}</span>
+              {!demo && <span>{t('demo.modeSuffix', { mode: modeLabel })}</span>}
               <span className="grow" />
               <span>Zorvian {status.version ?? ''}</span>
             </div>
@@ -598,16 +666,20 @@ function Shell() {
         <div className="main">
           <header className="topbar">
             <div className="top-context">
-              <div className="top-title">{t(active.labelKey)}</div>
               <nav className="breadcrumbs top-crumbs" aria-label={t('common.breadcrumb')}>
                 <span className="crumb">{t(active.groupKey)}</span>
-                <ChevronRight size={12} />
+                <ChevronRight size={12} style={{ flex: 'none' }} />
                 <span className="crumb crumb-current">{t(active.labelKey)}</span>
-                <span className="crumb-sep">·</span>
-                <span className="crumb">{businessName}</span>
+                <span className="crumb-sep crumb-business-sep">·</span>
+                <span className="crumb crumb-business" title={businessName}>{businessName}</span>
               </nav>
             </div>
-            <div className="search grow" style={{ position: 'relative' }}>
+            <div className="search grow topbar-search"
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && globalSearch.trim().length >= 2) {
+                  setAppliedSearch(globalSearch.trim()); setSearchOpen(false);
+                } else if (e.key === 'Escape') setSearchOpen(false);
+              }}>
               <SearchInput value={globalSearch} inputRef={searchRef} kbdHint="Ctrl K"
                 onChange={(val) => { setGlobalSearch(val); setSearchOpen(true); }}
                 placeholder={t('app.search.placeholder')} />
@@ -619,7 +691,7 @@ function Shell() {
                     <div className="picker-note">{t('app.noSearchMatch', { query: globalSearch.trim() })}</div>)}
                   {([
                     ['orders', t('nav.orders'), searchResults.orders,
-                      (o: Row) => `#${v(o, 'orderNo', 'order_no', 'id')} · ${v(o, 'customerName', 'customer_name') ?? ''}`,
+                      (o: Row) => orderLabel(o),
                       (o: Row) => fmtMoney(v(o, 'totalPaisa', 'total_paisa'))],
                     ['products', t('nav.products'), searchResults.products,
                       (p: Row) => nameOf(p),
@@ -632,8 +704,15 @@ function Shell() {
                       <h4>{heading}</h4>
                       {rows.map((r) => (
                         <button key={r.id} className="picker-item"
-                          onMouseDown={(e) => { e.preventDefault(); setPage(pageKey); setSearchOpen(false); }}>
-                          <span>{main(r)}</span><span className="picker-sub">{sub(r)}</span>
+                          onMouseDown={(e) => { e.preventDefault();
+                            const applied = pageKey === 'orders'
+                              ? String(v(r, 'code', 'orderCode', 'order_code') ?? globalSearch.trim())
+                              : pageKey === 'customers'
+                                ? String(v(r, 'phone') ?? nameOf(r)) : nameOf(r);
+                            setAppliedSearch(applied); setPage(pageKey); setSearchOpen(false); }}>
+                          <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap' }}>{main(r)}</span>
+                          <span className="picker-sub" style={{ flex: 'none' }}>{sub(r)}</span>
                         </button>))}
                     </div>))}
                   <div className="picker-note" style={{ borderTop: '1px solid var(--border)' }}>
@@ -641,21 +720,22 @@ function Shell() {
                 </div>)}
             </div>
             <LanguageSwitcher />
-            <button className="icon-btn" title={`${t('app.commandPalette')} (Ctrl+K)`} aria-label={t('app.openPalette')}
+            <button className="icon-btn topbar-btn topbar-palette-btn" title={`${t('app.commandPalette')} (Ctrl+K)`} aria-label={t('app.openPalette')}
               onClick={() => { setPaletteQuery(''); setPaletteOpen(true); }}><Command size={17} /></button>
-            <button className="icon-btn" title={`${t('app.shortcuts')} (?)`} aria-label={t('app.shortcuts')}
+            <button className="icon-btn topbar-btn topbar-shortcuts-btn" title={`${t('app.shortcuts')} (?)`} aria-label={t('app.shortcuts')}
               onClick={() => setHelpOpen(true)}><Keyboard size={17} /></button>
-            <span className={`badge ${demo ? 'gold' : status.mode === 'standalone' ? 'info' : 'ok'}`}>
-              <span className="pill-dot" />{modeLabel}
-            </span>
-            {demo
-              ? <span className="badge gold"><Eye size={13} /> {t('demo.badge')} — {t('demo.viewOnly')}</span>
-              : <span className="badge gold"><BadgeCheck size={13} /> {t('demo.licensed')}</span>}
-            <button className="icon-btn" title={theme === 'dark' ? t('app.theme.light') : t('app.theme.dark')}
+            {!demo && (<>
+              <span className={`badge topbar-mode-badge ${status.mode === 'standalone' ? 'info' : 'ok'}`}>
+                <span className="pill-dot" />{modeLabel}
+              </span>
+              <span className="badge gold topbar-licensed-badge"><BadgeCheck size={13} /> {t('demo.licensed')}</span>
+            </>)}
+            <button className="icon-btn topbar-btn" title={theme === 'dark' ? t('app.theme.light') : t('app.theme.dark')}
               aria-label={theme === 'dark' ? t('app.theme.switchToLight') : t('app.theme.switchToDark')}
               onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>
               {theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}</button>
-            <div className="user-chip" title={`${userName}${roleName ? ` · ${roleName}` : ''}`}>
+            <div className="user-chip"
+              title={`${userName}${roleName ? ` · ${roleName}` : ''}`}>
               <span className="avatar">{demo ? <Eye size={15} /> : initials(userName)}</span>
               <div className="u-text">
                 <div className="u-name">{userName}</div>
@@ -663,14 +743,21 @@ function Shell() {
               </div>
             </div>
             {!demo && (
-              <button className="btn" onClick={logout} title={t('app.logout')}>
+              <button className="btn topbar-logout" onClick={logout} title={t('app.logout')}>
                 <LogOut size={15} /> <span className="logout-lbl">{t('app.logout')}</span></button>)}
           </header>
+          {appliedSearch && (
+            <div className="applied-filter" role="status">
+              <Search size={14} />
+              <span className="grow">{t('app.searchHint', { query: appliedSearch })}</span>
+              <button className="btn sm outline" onClick={() => { setAppliedSearch(''); setGlobalSearch(''); }}>
+                <X size={14} /> {t('common.clear')}</button>
+            </div>
+          )}
           {demo && (
             <div className="demo-banner" role="note" aria-label={t('demo.mode')}>
               <span className="demo-banner-ic"><Eye size={17} /></span>
               <span className="grow"><b>{t('demo.bannerTitle')}</b>{' '}{t('demo.bannerBody')}</span>
-              <span className="badge gold demo-banner-badge"><span className="pill-dot" />{t('demo.sampleData')}</span>
             </div>
           )}
           <main className="content">
@@ -682,7 +769,7 @@ function Shell() {
       </div>
       {paletteOpen && (
         <CommandPalette items={paletteItems} query={paletteQuery} setQuery={setPaletteQuery}
-          searching={searching} onClose={() => setPaletteOpen(false)} />)}
+          searching={searching} onClose={() => { setPaletteOpen(false); setGlobalSearch(''); }} />)}
       {helpOpen && (
         <Modal title={t('app.shortcuts')} sub={t('app.shortcutsSub')} onClose={() => setHelpOpen(false)}
           icon={<Keyboard size={19} />}

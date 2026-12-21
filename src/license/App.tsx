@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useId, useState } from 'react';
 import {
   AlertTriangle,
   BadgeCheck,
@@ -74,53 +74,127 @@ declare global {
   }
 }
 
+/**
+ * DA-052: main-process errors arrive as English strings (license-index.ts /
+ * licensing.ts). Map every known message to natural Bengali for BN UI;
+ * unknown messages pass through unchanged (never hide diagnostics).
+ * Patterns cover the parameterised messages (dates, versions, methods).
+ */
+const BN_ERRORS: Array<[RegExp, string]> = [
+  [/^Signing key is locked\. Unlock it first\.$/,
+    'সাইনিং কী লক করা আছে। আগে আনলক করুন।'],
+  [/^A signing key already exists\. Import replaces it only via the import flow with confirmation\.$/,
+    'একটি সাইনিং কী ইতিমধ্যে আছে। বদলাতে হলে নিশ্চিতকরণসহ ইমপোর্ট ফ্লো ব্যবহার করুন।'],
+  [/^A signing key already exists\. Confirm replacement to import a different key.*$/,
+    'একটি সাইনিং কী ইতিমধ্যে আছে। অন্য কী ইমপোর্ট করতে বদলানোর বিষয়টি নিশ্চিত করুন — পুরনো কী দিয়ে সাইন করা লাইসেন্স আর ইস্যু করা যাবে না।'],
+  [/^No signing key exists yet\. Create or import one first\.$/,
+    'এখনো কোনো সাইনিং কী নেই। আগে তৈরি বা ইমপোর্ট করুন।'],
+  [/^No signing key exists yet\.$/, 'এখনো কোনো সাইনিং কী নেই।'],
+  [/^No public key available yet\.$/, 'এখনো কোনো পাবলিক কী নেই।'],
+  [/^No license key to export\.$/, 'এক্সপোর্ট করার মতো লাইসেন্স কী নেই।'],
+  [/^Device ID is not recognised\. Paste the full ZDEV1\..*$/,
+    'ডিভাইস আইডি চেনা যাচ্ছে না। কাস্টমার অ্যাপে দেখানো পুরো ZDEV1.… টোকেনটি (অথবা ৬৪ অক্ষরের ফিঙ্গারপ্রিন্ট) পেস্ট করুন — ছোট গ্রুপ করা ডিসপ্লে আইডি যথেষ্ট নয়।'],
+  [/^Device ID is not recognised \(expected ZDEV1\..*$/,
+    'ডিভাইস আইডি চেনা যাচ্ছে না (ZDEV1.… টোকেন বা ৬৪ অক্ষরের ফিঙ্গারপ্রিন্ট দরকার)।'],
+  [/^Passphrase must be at least 8 characters$/,
+    'পাসফ্রেজ কমপক্ষে ৮ অক্ষরের হতে হবে।'],
+  [/^Incorrect passphrase or corrupted key file$/,
+    'পাসফ্রেজ ভুল, অথবা কী ফাইলটি নষ্ট।'],
+  [/^Not a Zorvian encrypted private key file$/,
+    'এটি Zorvian-এর এনক্রিপ্ট করা প্রাইভেট কী ফাইল নয়।'],
+  [/^Unsupported encrypted key parameters$/,
+    'এনক্রিপ্ট করা কী-এর প্যারামিটার সমর্থিত নয়।'],
+  [/^(Private key|Decrypted key) is not Ed25519$/,
+    'প্রাইভেট কীটি Ed25519 নয়।'],
+  [/^businessId is required$/, 'বিজনেস আইডি আবশ্যক।'],
+  [/^businessName is required$/, 'বিজনেসের নাম আবশ্যক।'],
+  [/^ownerName is required$/, 'মালিকের নাম আবশ্যক।'],
+  [/^deviceFingerprint must be a 64-character hex sha256 fingerprint$/,
+    'ডিভাইস ফিঙ্গারপ্রিন্ট ৬৪ অক্ষরের হেক্স SHA-256 হতে হবে।'],
+  [/^Term licenses require a valid expiresAt date$/,
+    'মেয়াদি লাইসেন্সের জন্য সঠিক মেয়াদ শেষের তারিখ দরকার।'],
+  [/^expiresAt must be in the future$/,
+    'মেয়াদ শেষের তারিখ ভবিষ্যতের হতে হবে।'],
+  [/^License key format is not recognised.*$/,
+    'লাইসেন্স কী-এর ফরম্যাট চেনা যাচ্ছে না (ZORV1.<payload>.<signature> দরকার)।'],
+  [/^License payload is corrupted$/, 'লাইসেন্সের তথ্য নষ্ট হয়ে গেছে।'],
+  [/^License payload is incomplete$/, 'লাইসেন্সের তথ্য অসম্পূর্ণ।'],
+  [/^License signature has an invalid length$/,
+    'লাইসেন্স সিগনেচারের দৈর্ঘ্য সঠিক নয়।'],
+  [/^License signature is invalid.*$/,
+    'লাইসেন্স সিগনেচার সঠিক নয় (কীটি ভেন্ডরের ইস্যু করা নয়, অথবা বদলানো হয়েছে)।'],
+  [/^Unsupported license version: (.+)$/, 'লাইসেন্সের সংস্করণ সমর্থিত নয়: $1'],
+  [/^License type is not recognised$/, 'লাইসেন্সের ধরন চেনা যাচ্ছে না।'],
+  [/^Term license has no valid expiry date$/,
+    'মেয়াদি লাইসেন্সে সঠিক মেয়াদ শেষের তারিখ নেই।'],
+  [/^License expired on (.+)$/, 'লাইসেন্সের মেয়াদ শেষ হয়েছে: $1'],
+  [/^This license was issued for a different device$/,
+    'এই লাইসেন্সটি অন্য ডিভাইসের জন্য ইস্যু করা হয়েছে।'],
+  [/^Invalid license key$/, 'লাইসেন্স কী সঠিক নয়।'],
+  [/^Unknown method: (.+)$/, 'অজানা মেথড: $1'],
+];
+function localizeError(message: string): string {
+  if (getStoredLang() !== 'bn') return message;
+  for (const [pattern, bn] of BN_ERRORS) {
+    if (pattern.test(message)) return message.replace(pattern, bn);
+  }
+  return message;
+}
+
 async function invoke<T>(method: string, params?: Record<string, unknown>): Promise<T> {
   if (!window.licenseApi) {
     throw new Error(translateLicense(getStoredLang(), 'bridgeUnavailable'));
   }
   const res = await window.licenseApi.invoke(method, params);
-  if (!res.ok) throw new Error(res.error);
+  if (!res.ok) throw new Error(localizeError(res.error));
   return res.data as T;
 }
 
 type Tab = 'generate' | 'validate' | 'history' | 'keys';
 
-/** Brand mark: gold geometric Z on a deep-emerald tile (mirrors build/icon.svg). */
+/**
+ * Brand mark: inline SVG identical to build/icon.svg (the EXE/taskbar icon) —
+ * same 512 viewBox, emerald tile, sheen, hairline frames, split-ribbon gold Z
+ * paths and gradient stops. Gradient ids are per-instance (useId).
+ */
 function Logo({ size = 42 }: { size?: number }) {
+  const uid = useId().replace(/[^a-zA-Z0-9]/g, '');
   return (
-    <svg width={size} height={size} viewBox="0 0 512 512" aria-hidden="true" className="logo-mark">
+    <svg width={size} height={size} viewBox="0 0 512 512" aria-hidden="true" className="logo-mark"
+      style={{ display: 'block', boxShadow: 'none', borderRadius: 0,
+        filter: 'drop-shadow(0 6px 14px rgba(0, 0, 0, 0.35))' }}>
       <defs>
-        <linearGradient id="zorvian-tile" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#0B6B4F" />
-          <stop offset="0.55" stopColor="#064E3B" />
-          <stop offset="1" stopColor="#04241C" />
+        <linearGradient id={`${uid}-bg`} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#0E7A5C" />
+          <stop offset="0.45" stopColor="#065F46" />
+          <stop offset="0.78" stopColor="#04382A" />
+          <stop offset="1" stopColor="#02231A" />
         </linearGradient>
-        <linearGradient id="zorvian-gold" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="#F6D365" />
-          <stop offset="0.55" stopColor="#E8B33C" />
-          <stop offset="1" stopColor="#C98A1B" />
+        <linearGradient id={`${uid}-goldTop`} x1="0" y1="0" x2="0.35" y2="1">
+          <stop offset="0" stopColor="#FFE9A8" />
+          <stop offset="0.45" stopColor="#F3C94E" />
+          <stop offset="1" stopColor="#D99A22" />
+        </linearGradient>
+        <linearGradient id={`${uid}-goldBottom`} x1="0" y1="0" x2="0.35" y2="1">
+          <stop offset="0" stopColor="#E8B33C" />
+          <stop offset="0.55" stopColor="#C98A1B" />
+          <stop offset="1" stopColor="#9A6508" />
+        </linearGradient>
+        <linearGradient id={`${uid}-sheen`} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#FFFFFF" stopOpacity="0.18" />
+          <stop offset="0.42" stopColor="#FFFFFF" stopOpacity="0" />
         </linearGradient>
       </defs>
-      <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#zorvian-tile)" />
-      <rect
-        x="17.5"
-        y="17.5"
-        width="477"
-        height="477"
-        rx="110"
-        fill="none"
-        stroke="#FFFFFF"
-        strokeOpacity="0.18"
-        strokeWidth="3"
-      />
-      <path
-        d="M150 150 H362 L196 362 H362"
-        fill="none"
-        stroke="url(#zorvian-gold)"
-        strokeWidth="62"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
+      <rect x="16" y="16" width="480" height="480" rx="112" fill={`url(#${uid}-bg)`} />
+      <rect x="16" y="16" width="480" height="480" rx="112" fill={`url(#${uid}-sheen)`} />
+      <rect x="31" y="31" width="450" height="450" rx="98" fill="none"
+        stroke="#E8B33C" strokeOpacity="0.38" strokeWidth="3" />
+      <rect x="17.5" y="17.5" width="477" height="477" rx="110" fill="none"
+        stroke="#FFFFFF" strokeOpacity="0.14" strokeWidth="3" />
+      <path d="M150 128 H362 L384 150 V196 L319 246 H219 L284 196 H128 V150 Z"
+        fill={`url(#${uid}-goldTop)`} />
+      <path d="M293 266 L228 316 H384 V362 L362 384 H150 L128 362 V316 L193 266 Z"
+        fill={`url(#${uid}-goldBottom)`} />
     </svg>
   );
 }
@@ -141,7 +215,7 @@ function StepHeading({
   return (
     <div className="step-head">
       <span className={done ? 'step-badge done' : 'step-badge'} aria-hidden="true">
-        {done ? <Check size={15} strokeWidth={3} /> : step}
+        {done ? <Check size={16} strokeWidth={3} /> : step}
       </span>
       <div className="step-head-text">
         <h2>
@@ -198,7 +272,7 @@ function PasswordField({
           title={visible ? t('common.hidePassphrase') : t('common.showPassphrase')}
           tabIndex={-1}
         >
-          {visible ? <EyeOff size={17} /> : <Eye size={17} />}
+          {visible ? <EyeOff size={18} /> : <Eye size={18} />}
         </button>
       </div>
       {help && <span className="field-help">{help}</span>}
@@ -347,7 +421,7 @@ export default function App() {
         </div>
 
         <div className="vendor-chip">
-          <ShieldAlert size={13} /> {t('app.vendorOnly')}
+          <ShieldAlert size={14} /> {t('app.vendorOnly')}
         </div>
 
         <div className="lang-switch" role="group" aria-label={t('app.language')}>
@@ -471,32 +545,19 @@ export default function App() {
                 </div>
               )}
 
-              <ol className="stepper" aria-label={t('gen.progress')}>
-                <li className={deviceLooksValid ? 'done' : 'current'}>
-                  <span>{deviceLooksValid ? <Check size={13} strokeWidth={3} /> : '1'}</span> {t('gen.stepDevice')}
-                </li>
-                <li className={businessReady && expiryReady ? 'done' : deviceLooksValid ? 'current' : ''}>
-                  <span>{businessReady && expiryReady ? <Check size={13} strokeWidth={3} /> : '2'}</span>{' '}
-                  {t('gen.stepBusinessPlan')}
-                </li>
-                <li className={generated ? 'done' : canGenerate ? 'current' : ''}>
-                  <span>{generated ? <Check size={13} strokeWidth={3} /> : '3'}</span> {t('gen.stepIssueCopy')}
-                </li>
-              </ol>
-
               <div className="layout-2col">
                 <div className="layout-main">
               <section className="card">
                 <StepHeading
                   step={1}
                   done={deviceLooksValid}
-                  icon={<Monitor size={17} />}
+                  icon={<Monitor size={18} />}
                   title={t('gen.step1Title')}
                   hint={t('gen.step1Hint')}
                 />
                 <div className="field">
                   <span className="field-label">
-                    {t('gen.deviceId')} <span className="required">{t('common.required')}</span>
+                    {t('gen.deviceId')} <span className="required-mark" aria-hidden="true">*</span>
                   </span>
                   <textarea
                     className="mono-input"
@@ -511,11 +572,11 @@ export default function App() {
                     <span className="field-help">{t('gen.deviceHelpEmpty')}</span>
                   ) : deviceLooksValid ? (
                     <span className="field-help ok">
-                      <Check size={13} /> {t('gen.deviceHelpOk')}
+                      <Check size={14} /> {t('gen.deviceHelpOk')}
                     </span>
                   ) : (
                     <span className="field-help bad">
-                      <AlertTriangle size={13} /> {t('gen.deviceHelpBad')}
+                      <AlertTriangle size={14} /> {t('gen.deviceHelpBad')}
                     </span>
                   )}
                 </div>
@@ -525,7 +586,7 @@ export default function App() {
                 <StepHeading
                   step={2}
                   done={businessReady && expiryReady}
-                  icon={<Building2 size={17} />}
+                  icon={<Building2 size={18} />}
                   title={t('gen.step2Title')}
                   hint={t('gen.step2Hint')}
                 />
@@ -558,7 +619,7 @@ export default function App() {
                 <div className="grid2">
                   <label className="field">
                     <span className="field-label">
-                      {t('gen.businessName')} <span className="required">{t('common.required')}</span>
+                      {t('gen.businessName')} <span className="required-mark" aria-hidden="true">*</span>
                     </span>
                     <input
                       value={businessName}
@@ -568,7 +629,7 @@ export default function App() {
                   </label>
                   <label className="field">
                     <span className="field-label">
-                      {t('gen.ownerName')} <span className="required">{t('common.required')}</span>
+                      {t('gen.ownerName')} <span className="required-mark" aria-hidden="true">*</span>
                     </span>
                     <input
                       value={ownerName}
@@ -580,7 +641,7 @@ export default function App() {
 
                 <div className="field">
                   <span className="field-label">
-                    {t('common.businessId')} <span className="required">{t('common.required')}</span>
+                    {t('common.businessId')} <span className="required-mark" aria-hidden="true">*</span>
                   </span>
                   <div className="inline">
                     <input
@@ -600,7 +661,7 @@ export default function App() {
                         })
                       }
                     >
-                      <RefreshCw size={15} /> {t('gen.newId')}
+                      <RefreshCw size={16} /> {t('gen.newId')}
                     </button>
                   </div>
                   <span className="field-help">{t('gen.businessIdHelp')}</span>
@@ -616,7 +677,7 @@ export default function App() {
                       className={type === 'lifetime' ? 'segment active' : 'segment'}
                       onClick={() => setType('lifetime')}
                     >
-                      <InfinityIcon size={17} />
+                      <InfinityIcon size={18} />
                       <span>
                         <strong>{t('type.lifetime')}</strong>
                         <small>{t('gen.lifetimeSub')}</small>
@@ -629,7 +690,7 @@ export default function App() {
                       className={type === 'term' ? 'segment active' : 'segment'}
                       onClick={() => setType('term')}
                     >
-                      <CalendarDays size={17} />
+                      <CalendarDays size={18} />
                       <span>
                         <strong>{t('type.term')}</strong>
                         <small>{t('gen.termSub')}</small>
@@ -641,7 +702,7 @@ export default function App() {
                 {type === 'term' && (
                   <label className="field field-narrow">
                     <span className="field-label">
-                      {t('gen.expiryDate')} <span className="required">{t('common.required')}</span>
+                      {t('gen.expiryDate')} <span className="required-mark" aria-hidden="true">*</span>
                     </span>
                     <input
                       type="date"
@@ -651,7 +712,7 @@ export default function App() {
                     />
                     {expiresAt !== '' && !expiryReady ? (
                       <span className="field-help bad">
-                        <AlertTriangle size={13} /> {t('gen.expiryBad')}
+                        <AlertTriangle size={14} /> {t('gen.expiryBad')}
                       </span>
                     ) : (
                       <span className="field-help">{t('gen.expiryHelp')}</span>
@@ -664,7 +725,7 @@ export default function App() {
                 <StepHeading
                   step={3}
                   done={generated !== null}
-                  icon={<FileKey2 size={17} />}
+                  icon={<FileKey2 size={18} />}
                   title={t('gen.step3Title')}
                   hint={t('gen.step3Hint')}
                 />
@@ -682,7 +743,7 @@ export default function App() {
                     }, t('gen.generatedNotice'))
                   }
                 >
-                  <FileKey2 size={17} /> {busy ? t('gen.signing') : t('gen.generateSigned')}
+                  <FileKey2 size={18} /> {busy ? t('gen.signing') : t('gen.generateSigned')}
                 </button>
                 {!canGenerate && !busy && (
                   <p className="field-help">
@@ -744,7 +805,7 @@ export default function App() {
                       className="btn primary"
                       onClick={() => copyText(generated.licenseKey, 'license')}
                     >
-                      {copied === 'license' ? <Check size={15} /> : <Copy size={15} />}
+                      {copied === 'license' ? <Check size={16} /> : <Copy size={16} />}
                       {copied === 'license' ? t('common.copiedClipboard') : t('gen.copyKey')}
                     </button>
                     <button
@@ -760,7 +821,7 @@ export default function App() {
                         })
                       }
                     >
-                      <Download size={15} /> {t('gen.exportFile')}
+                      <Download size={16} /> {t('gen.exportFile')}
                     </button>
                   </div>
                 </section>
@@ -772,9 +833,6 @@ export default function App() {
                     <div className="rail-head">
                       <FileKey2 size={16} />
                       <h2>{t('gen.summary')}</h2>
-                      <span className={canGenerate ? 'pill pill-ok' : 'pill'}>
-                        {generated ? t('gen.issued') : canGenerate ? t('gen.readyToIssue') : t('gen.incomplete')}
-                      </span>
                     </div>
                     <dl className="summary-list">
                       <div>
@@ -793,7 +851,7 @@ export default function App() {
                       </div>
                       <div>
                         <dt>{t('common.businessId')}</dt>
-                        <dd className="mono">{businessId.trim() || '—'}</dd>
+                        <dd className="mono" style={{ overflowWrap: 'anywhere' }}>{businessId.trim() || '—'}</dd>
                       </div>
                       <div>
                         <dt>{t('gen.plan')}</dt>
@@ -850,7 +908,7 @@ export default function App() {
                               aria-label={t('gen.copyKeyFor', { name: h.businessName })}
                               onClick={() => copyText(h.licenseKey, h.licenseId)}
                             >
-                              {copied === h.licenseId ? <Check size={15} /> : <Copy size={15} />}
+                              {copied === h.licenseId ? <Check size={16} /> : <Copy size={16} />}
                             </button>
                           </li>
                         ))}
@@ -887,7 +945,7 @@ export default function App() {
               <section className="card">
                 <div className="field">
                   <span className="field-label">
-                    {t('gen.licenseKey')} <span className="required">{t('common.required')}</span>
+                    {t('gen.licenseKey')} <span className="required-mark" aria-hidden="true">*</span>
                   </span>
                   <textarea
                     className="mono-input"
@@ -900,7 +958,7 @@ export default function App() {
                   />
                   {validateKey.trim() !== '' && !validateKey.trim().startsWith('ZORV1.') && (
                     <span className="field-help bad">
-                      <AlertTriangle size={13} /> {t('val.keyBad')}
+                      <AlertTriangle size={14} /> {t('val.keyBad')}
                     </span>
                   )}
                 </div>
@@ -932,7 +990,7 @@ export default function App() {
                     })
                   }
                 >
-                  <BadgeCheck size={17} /> {busy ? t('val.validating') : t('val.validate')}
+                  <BadgeCheck size={18} /> {busy ? t('val.validating') : t('val.validate')}
                 </button>
               </section>
 
@@ -955,7 +1013,7 @@ export default function App() {
                   {validateResult.reason && (
                     <div className={validateResult.valid ? 'alert success' : 'alert error'}>
                       {validateResult.valid ? <Info size={16} /> : <AlertTriangle size={16} />}
-                      <span>{validateResult.reason}</span>
+                      <span>{localizeError(validateResult.reason)}</span>
                     </div>
                   )}
                   <p className="dim">
@@ -1015,7 +1073,7 @@ export default function App() {
                     </p>
                     {!status?.publicKeyPem && (
                       <button className="btn" onClick={() => setTab('keys')}>
-                        <KeyRound size={15} /> {t('common.openSigningKey')}
+                        <KeyRound size={16} /> {t('common.openSigningKey')}
                       </button>
                     )}
                   </section>
@@ -1074,7 +1132,7 @@ export default function App() {
                     <h2>{t('hist.emptyTitle')}</h2>
                     <p>{t('hist.emptyHelp')}</p>
                     <button className="btn primary" onClick={() => setTab('generate')}>
-                      <Sparkles size={15} /> {t('hist.generateFirst')}
+                      <Sparkles size={16} /> {t('hist.generateFirst')}
                     </button>
                   </div>
                 ) : filteredHistory.length === 0 ? (
@@ -1103,7 +1161,7 @@ export default function App() {
                       <tbody>
                         {filteredHistory.map((h) => (
                           <tr key={h.licenseId}>
-                            <td>
+                            <td style={{ maxWidth: 340, overflowWrap: 'anywhere' }}>
                               <strong>{h.businessName}</strong>
                               <div className="dim">
                                 {h.ownerName} · <span className="mono">{h.businessId.slice(0, 18)}…</span>
@@ -1153,7 +1211,7 @@ export default function App() {
                                     aria-label={t('gen.copyKeyFor', { name: h.businessName })}
                                     onClick={() => copyText(h.licenseKey, h.licenseId)}
                                   >
-                                    {copied === h.licenseId ? <Check size={15} /> : <Copy size={15} />}
+                                    {copied === h.licenseId ? <Check size={16} /> : <Copy size={16} />}
                                   </button>
                                   <button
                                     className="icon-btn"
@@ -1170,7 +1228,7 @@ export default function App() {
                                       })
                                     }
                                   >
-                                    <Download size={15} />
+                                    <Download size={16} />
                                   </button>
                                   <button
                                     className="icon-btn danger"
@@ -1179,7 +1237,7 @@ export default function App() {
                                     disabled={busy}
                                     onClick={() => setConfirmDeleteId(h.licenseId)}
                                   >
-                                    <Trash2 size={15} />
+                                    <Trash2 size={16} />
                                   </button>
                                 </>
                               )}
@@ -1192,7 +1250,7 @@ export default function App() {
                 )}
                 {history.length > 0 && (
                   <p className="field-help">
-                    <Info size={13} /> {t('hist.removeWarn')}
+                    <Info size={14} /> {t('hist.removeWarn')}
                   </p>
                 )}
               </section>
@@ -1212,7 +1270,7 @@ export default function App() {
                 <section className="card highlight-card">
                   <div className="card-head">
                     <span className="card-icon">
-                      <KeyRound size={19} />
+                      <KeyRound size={20} />
                     </span>
                     <div>
                       <h2>{t('keys.firstRunTitle')}</h2>
@@ -1262,7 +1320,7 @@ export default function App() {
                     />
                   </div>
                   <div className="alert warn">
-                    <AlertTriangle size={17} />
+                    <AlertTriangle size={18} />
                     <span>{t('keys.writeDown')}</span>
                   </div>
                   <button
@@ -1288,7 +1346,7 @@ export default function App() {
                 <section className="card highlight-card">
                   <div className="card-head">
                     <span className="card-icon">
-                      <Lock size={19} />
+                      <Lock size={20} />
                     </span>
                     <div>
                       <h2>{t('keys.unlockTitle')}</h2>
@@ -1330,7 +1388,7 @@ export default function App() {
                 <section className="card">
                   <div className="card-head">
                     <span className="card-icon ok">
-                      <Unlock size={19} />
+                      <Unlock size={20} />
                     </span>
                     <div>
                       <h2>{t('keys.unlockedTitle')}</h2>
@@ -1343,14 +1401,14 @@ export default function App() {
                   </div>
                   <div className="row">
                     <button className="btn primary" onClick={() => setTab('generate')}>
-                      <Sparkles size={15} /> {t('keys.generateLicense')}
+                      <Sparkles size={16} /> {t('keys.generateLicense')}
                     </button>
                     <button
                       className="btn"
                       disabled={busy}
                       onClick={() => run(async () => setStatus(await invoke<KeyStatus>('key.lock')))}
                     >
-                      <Lock size={15} /> {t('keys.lockNow')}
+                      <Lock size={16} /> {t('keys.lockNow')}
                     </button>
                   </div>
                 </section>
@@ -1360,7 +1418,7 @@ export default function App() {
                 <section className="card">
                   <div className="card-head">
                     <span className="card-icon">
-                      <Fingerprint size={19} />
+                      <Fingerprint size={20} />
                     </span>
                     <div>
                       <h2>{t('keys.publicTitle')}</h2>
@@ -1386,7 +1444,7 @@ export default function App() {
                       className="btn primary"
                       onClick={() => copyText(status.publicKeyPem as string, 'pubkey')}
                     >
-                      {copied === 'pubkey' ? <Check size={15} /> : <Copy size={15} />}
+                      {copied === 'pubkey' ? <Check size={16} /> : <Copy size={16} />}
                       {copied === 'pubkey' ? t('common.copiedClipboard') : t('keys.copyPublic')}
                     </button>
                     <button
@@ -1401,7 +1459,7 @@ export default function App() {
                         })
                       }
                     >
-                      <Download size={15} /> {t('keys.exportPem')}
+                      <Download size={16} /> {t('keys.exportPem')}
                     </button>
                   </div>
                 </section>
@@ -1410,7 +1468,7 @@ export default function App() {
               <section className="card">
                 <div className="card-head">
                   <span className="card-icon">
-                    <FileKey2 size={19} />
+                    <FileKey2 size={20} />
                   </span>
                   <div>
                     <h2>{t('keys.backupTitle')}</h2>
@@ -1431,7 +1489,7 @@ export default function App() {
                       })
                     }
                   >
-                    <Download size={15} /> {t('keys.exportEncrypted')}
+                    <Download size={16} /> {t('keys.exportEncrypted')}
                   </button>
                   {!status?.hasKey && (
                     <span className="field-help">{t('keys.createFirstBackup')}</span>
@@ -1442,12 +1500,12 @@ export default function App() {
 
                 <div className="danger-zone">
                   <div className="danger-head">
-                    <ShieldAlert size={17} />
+                    <ShieldAlert size={18} />
                     <h3>{t('keys.importTitle')}</h3>
                   </div>
                   {status?.hasKey ? (
                     <div className="alert error">
-                      <AlertTriangle size={17} />
+                      <AlertTriangle size={18} />
                       <span>{t('keys.replaceWarn')}</span>
                     </div>
                   ) : (
@@ -1491,7 +1549,7 @@ export default function App() {
                       })
                     }
                   >
-                    <Upload size={15} />{' '}
+                    <Upload size={16} />{' '}
                     {status?.hasKey ? t('keys.replaceFromFile') : t('keys.importFile')}
                   </button>
                 </div>

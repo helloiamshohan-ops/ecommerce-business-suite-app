@@ -2,11 +2,11 @@ import { useRef, useState } from 'react';
 import { AlertTriangle, Barcode, Download, PackageCheck, Printer, Upload } from 'lucide-react';
 import { call } from '../api';
 import { CrudPage } from '../components/crud';
-import { Empty, ErrorBox, Field, Modal, PageHead, SearchInput, Spinner, StatusBadge, useAction, useLoad, useUi } from '../components/ui';
+import { Empty, ErrorBox, Field, Modal, PageHead, SearchInput, SkeletonRows, Spinner, StatusBadge, useAction, useLoad, useUi } from '../components/ui';
 import { useApp } from '../context';
 import { enumLabel, formatDateTimeLang, useI18n } from '../i18n';
 import type { Row } from '../types';
-import { asRows, downloadText, fmtMoney, fmtNum, nameOf, parseQty, rowsToCsv, v } from '../utils';
+import { asRows, downloadText, fmtMoney, fmtNum, nameOf, parseQty, rowsToCsv, toTaka, v } from '../utils';
 
 const initials = (name: string) => name.trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '?';
 const stockOf = (p: Row) => Number(v(p, 'stock', 'currentStock', 'current_stock', 'quantity') ?? 0);
@@ -52,31 +52,30 @@ export function Products() {
   async function exportCsv() {
     await run(async () => {
       const rows = asRows(await call('products.list', { limit: 2000 }));
-      const cols = ['id', 'name', 'sku', 'barcode', 'category', 'sellingPricePaisa', 'purchasePricePaisa', 'stock', 'minStock', 'status'];
+      const cols = ['Name', 'SKU', 'Barcode', 'Category', 'Selling Price', 'Purchase Price', 'Stock', 'Min Stock', 'Status'];
       downloadText('products.csv', rowsToCsv(cols, rows.map((r) => ({
-        id: r.id, name: nameOf(r), sku: v(r, 'sku') ?? '', barcode: v(r, 'barcode') ?? '',
-        category: v(r, 'categoryName', 'category') ?? '',
-        sellingPricePaisa: v(r, 'sellingPricePaisa', 'selling_price_paisa') ?? 0,
-        purchasePricePaisa: v(r, 'purchasePricePaisa', 'purchase_price_paisa') ?? 0,
-        stock: stockOf(r), minStock: minOf(r), status: r.status ?? '',
+        Name: nameOf(r), SKU: v(r, 'sku') ?? '', Barcode: v(r, 'barcode') ?? '',
+        Category: v(r, 'categoryName', 'category') ?? '',
+        'Selling Price': toTaka(v(r, 'sellingPricePaisa', 'selling_price_paisa')),
+        'Purchase Price': toTaka(v(r, 'purchasePricePaisa', 'purchase_price_paisa')),
+        Stock: stockOf(r), 'Min Stock': minOf(r), Status: r.status ?? '',
       }))));
     }, t('products.exported'));
   }
 
   return (
     <div>
-      <div className="page-eyebrow">{t('products.catalogueEyebrow')}</div>
-      {(can('products', 'export') || can('products', 'create') || can('products', 'print')) && (
-        <div className="toolbar filter-bar">
-          <span className="muted small grow">{t('products.importExportHint')}</span>
-          {can('products', 'print') && <button className="btn outline" onClick={() => setBarcodeOpen(true)}>
-            <Barcode size={15} /> {t('products.barcodeLabels')}</button>}
-          {can('products', 'export') && <button className="btn outline" onClick={exportCsv}><Download size={15} /> {t('common.exportCsv')}</button>}
-          {(can('products', 'create') || locked) && <button className="btn outline" disabled={locked}
-            title={locked ? t('demo.disabled') : undefined} onClick={() => setImportOpen(true)}><Upload size={15} /> {t('common.importCsv')}</button>}
-        </div>)}
       {barcodeOpen && <BarcodeLabels onClose={() => setBarcodeOpen(false)} />}
-      <CrudPage entity="products" module="products" title={t('products.title')}
+      <CrudPage entity="products" module="products" eyebrow={t('products.catalogueEyebrow')} title={t('products.title')}
+        toolbar={(can('products', 'export') || can('products', 'create') || can('products', 'print')) ? (
+          <div className="toolbar filter-bar">
+            <span className="muted small grow">{t('products.importExportHint')}</span>
+            {can('products', 'print') && <button className="btn outline" onClick={() => setBarcodeOpen(true)}>
+              <Barcode size={15} /> {t('products.barcodeLabels')}</button>}
+            {can('products', 'export') && <button className="btn outline" onClick={exportCsv}><Download size={15} /> {t('common.exportCsv')}</button>}
+            {(can('products', 'create') || locked) && <button className="btn outline" disabled={locked}
+              title={locked ? t('demo.disabled') : undefined} onClick={() => setImportOpen(true)}><Upload size={15} /> {t('common.importCsv')}</button>}
+          </div>) : undefined}
         singular={t('products.product')}
         sub={t('products.sub')}
         searchPlaceholder={t('products.searchPlaceholder')}
@@ -91,11 +90,15 @@ export function Products() {
             const variant = [v(p, 'size'), v(p, 'color'), v(p, 'model')].filter(Boolean).join(' / ');
             return variant ? <span className="chip">{variant}</span> : <span className="muted">—</span>;
           } },
-          { label: t('products.purchase'), right: true, render: (p) => <span className="money muted">{fmtMoney(v(p, 'purchasePricePaisa', 'purchase_price_paisa'))}</span> },
-          { label: t('products.selling'), right: true, render: (p) => <b className="money">{fmtMoney(v(p, 'sellingPricePaisa', 'selling_price_paisa'))}</b> },
+          { label: t('products.purchase'), right: true, render: (p) => v(p, 'purchasePricePaisa', 'purchase_price_paisa') === undefined
+            ? <span className="money muted">—</span>
+            : <span className="money muted">{fmtMoney(v(p, 'purchasePricePaisa', 'purchase_price_paisa'))}</span> },
+          { label: t('products.selling'), right: true, render: (p) => v(p, 'sellingPricePaisa', 'selling_price_paisa') === undefined
+            ? <span className="money muted">—</span>
+            : <b className="money">{fmtMoney(v(p, 'sellingPricePaisa', 'selling_price_paisa'))}</b> },
           { label: t('products.stock'), right: true, render: (p) => {
             const s = stockOf(p);
-            return s <= 0 ? <span className="badge danger"><span className="pill-dot" />{t('status.outOfStock')}</span>
+            return s <= 0 ? <span className="badge danger"><span className="pill-dot" /><span className="num">{fmtNum(s)}</span> · {t('status.outOfStock')}</span>
               : s <= minOf(p) ? <span className="badge warn"><span className="pill-dot" />{t('products.lowCount', { count: fmtNum(s) })}</span>
               : <span className="badge ok"><span className="pill-dot" /><span className="num">{fmtNum(s)}</span></span>;
           } },
@@ -137,9 +140,15 @@ export function Products() {
             })}>{t('common.import')}</button></>}>
           <div className="banner" style={{ marginBottom: 14 }}><Upload size={16} />
             <span>{t('products.importHint')}</span></div>
-          <input type="file" accept=".csv,text/csv" style={{ marginBottom: 10 }}
-            onChange={(e) => e.target.files?.[0]?.text().then(setCsv)} />
-          <textarea value={csv} onChange={(e) => setCsv(e.target.value)} placeholder="name,sku,sellingPricePaisa,stock&#10;Example T-Shirt,TS-001,55000,20" style={{ minHeight: 150 }} />
+          <div className="row" style={{ marginBottom: 10 }}>
+            <label className="btn outline" htmlFor="product-import-file" style={{ cursor: 'pointer' }}>
+              <Upload size={15} /> {t('common.importCsv')}</label>
+            <input id="product-import-file" type="file" accept=".csv,text/csv" className="sr-only"
+              style={{ position: 'absolute', width: 1, height: 1, opacity: 0 }}
+              onChange={(e) => e.target.files?.[0]?.text().then(setCsv)} />
+            {csv.trim() && <span className="muted small num">{fmtNum(csv.trim().split(/\r?\n/).length - 1)} {t('common.records')}</span>}
+          </div>
+          <textarea value={csv} onChange={(e) => setCsv(e.target.value)} placeholder="name,sku,sellingPrice,stock&#10;Example T-Shirt,TS-001,550,20" style={{ minHeight: 150 }} />
         </Modal>
       )}
     </div>
@@ -175,8 +184,10 @@ export function Inventory() {
       <div className="toolbar filter-bar">
         <SearchInput value={search} onChange={setSearch} placeholder={t('inventory.searchProducts')} />
         <span className="grow" />
-        <span className="chip"><PackageCheck size={14} /> {t('inventory.productsShown', { count: fmtNum(products.length) })}</span>
-        <span className="chip">{t('inventory.stockValueCost')} <b className="money">{fmtMoney(stockValue)}</b></span>
+        {!loading && !error && <>
+          <span className="chip"><PackageCheck size={14} /> {t('inventory.productsShown', { count: fmtNum(products.length) })}</span>
+          <span className="chip">{t('inventory.stockValueCost')} <b className="money">{fmtMoney(stockValue)}</b></span>
+        </>}
       </div>
       {!loading && !error && (outCount > 0 || lowCount > 0) && (
         <div className={`banner ${outCount > 0 ? 'danger' : 'warn'}`} style={{ marginBottom: 14 }}>
@@ -184,12 +195,12 @@ export function Inventory() {
           <span>{outCount > 0 && <>{t('inventory.outBanner', { count: fmtNum(outCount) })}{' '}</>}
             {lowCount > 0 && <>{t('inventory.lowBanner', { count: fmtNum(lowCount) })}</>}</span>
         </div>)}
-      {loading && <Spinner />}
+      {loading && <SkeletonRows label={t('inventory.title')} />}
       {error && <ErrorBox msg={error} onRetry={reload} />}
       {!loading && !error && (products.length === 0
         ? <div className="card"><Empty msg={t('inventory.noProducts')} /></div>
         : (
-          <div className="table-wrap"><table>
+          <div className="table-wrap scroll-table"><table>
             <thead><tr><th>{t('products.product')}</th><th className="right">{t('products.stock')}</th><th className="right">{t('products.reserved')}</th>
               <th className="right">{t('products.minStock')}</th><th className="right">{t('inventory.stockValueCost')}</th><th>{t('inventory.alert')}</th><th></th></tr></thead>
             <tbody>{products.map((p) => {
@@ -202,13 +213,13 @@ export function Inventory() {
                   <td className="right num muted">{fmtNum(v(p, 'reservedStock', 'reserved_stock') ?? 0)}</td>
                   <td className="right num muted">{fmtNum(minOf(p))}</td>
                   <td className="right money">{fmtMoney(s * Number(v(p, 'purchasePricePaisa', 'purchase_price_paisa') ?? 0))}</td>
-                  <td>{s <= 0 ? <span className="badge danger"><span className="pill-dot" />{t('status.outOfStock')}</span>
+                  <td>{s <= 0 ? <span className="badge danger"><span className="pill-dot" /><span className="num">{fmtNum(s)}</span> · {t('status.outOfStock')}</span>
                     : s <= minOf(p) ? <span className="badge warn"><span className="pill-dot" />{t('status.lowStock')}</span>
                     : <span className="badge ok"><span className="pill-dot" />{t('status.inStock')}</span>}</td>
                   <td className="nowrap right">
                     <button className="btn sm outline" onClick={() => setMovementsFor(p)}>{t('products.movements')}</button>{' '}
                     {(can('inventory', 'edit') || locked) && (
-                      <button className="btn sm primary" disabled={locked} title={locked ? t('demo.disabled') : undefined}
+                      <button className="btn sm outline" disabled={locked} title={locked ? t('demo.disabled') : undefined}
                         onClick={() => { setAdjust(p); setDelta(''); setReason(''); }}>{t('products.adjust')}</button>)}
                   </td>
                 </tr>);
@@ -252,13 +263,13 @@ export function Inventory() {
           {moves.error && <ErrorBox msg={moves.error} onRetry={moves.reload} />}
           {!moves.loading && !moves.error && (asRows(moves.data).length === 0
             ? <Empty msg={t('inventory.noMovements')} />
-            : <table style={{ minWidth: 0 }}><thead><tr><th>{t('common.date')}</th><th>{t('common.type')}</th><th className="right">{t('inventory.change')}</th><th>{t('accounting.reasonReference')}</th></tr></thead>
+            : <div className="table-wrap scroll-table"><table style={{ minWidth: 0 }}><thead><tr><th>{t('common.date')}</th><th>{t('common.type')}</th><th className="right">{t('inventory.change')}</th><th>{t('accounting.reasonReference')}</th></tr></thead>
               <tbody>{asRows(moves.data).map((m, i) => (
                 <tr key={m.id ?? i}><td className="nowrap">{formatDateTimeLang(lang, v(m, 'createdAt', 'created_at', 'date'))}</td>
                   <td><span className="badge info">{enumLabel(lang, v(m, 'type') ?? 'movement')}</span></td>
                   <td className="right num"><b>{Number(v(m, 'delta', 'qty', 'quantity') ?? 0) > 0 ? '+' : ''}{fmtNum(v(m, 'delta', 'qty', 'quantity'))}</b></td>
                   <td>{v(m, 'reason', 'note', 'reference') ?? '—'}</td></tr>))}
-              </tbody></table>)}
+              </tbody></table></div>)}
         </Modal>
       )}
     </div>

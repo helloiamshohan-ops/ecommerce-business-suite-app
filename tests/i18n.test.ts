@@ -65,7 +65,7 @@ describe('license dictionary parity', () => {
   it('translates with interpolation', () => {
     expect(translateLicense('bn', 'gen.issuedFor', { name: 'ঢাকা ফ্যাশন' }))
       .toContain('ঢাকা ফ্যাশন');
-    expect(translateLicense('en', 'nav.generate')).toBe('Generate License');
+    expect(translateLicense('en', 'nav.generate')).toBe('Generate Licence');
     expect(translateLicense('bn', 'nav.generate')).toMatch(BN);
   });
 });

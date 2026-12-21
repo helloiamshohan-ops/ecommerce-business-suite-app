@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Copy, Download, Eye, Pencil, Plus, Printer, ShoppingBag, Trash2, X } from 'lucide-react';
+import { Copy, Download, Eye, Pencil, Plus, Printer, ShoppingBag, Ban, X } from 'lucide-react';
 import { ApiError, call } from '../api';
 import { DensityToggle, Empty, ErrorBox, Field, Modal, PageHead, SearchInput, SkeletonRows, Spinner, StatusBadge, focusFirstError, useAction, useLoad, useUi } from '../components/ui';
 import { EntityPicker } from '../components/picker';
 import { useApp } from '../context';
-import { formatDateLang, formatDateTimeLang, paymentMethodLabel, statusLabel, useI18n, type TranslationKey } from '../i18n';
-import { ORDER_STATUSES, PAYMENT_METHODS, type Row } from '../types';
-import { asRows, downloadText, fmtMoney, nameOf, normalizePhone, parseQty, toPaisa, toTaka, v } from '../utils';
+import { enumLabel, formatDateLang, formatDateTimeLang, statusLabel, useI18n, type TranslationKey } from '../i18n';
+import { METHOD_VALUES, MethodBadge, canonicalMethod, methodLabel } from './Finance';
+import { ORDER_STATUSES, type Row } from '../types';
+import { asRows, downloadText, fmtMoney, fmtNum, nameOf, normalizePhone, parseQty, toPaisa, toTaka, v } from '../utils';
+import '../components/tables.css';
 
 const PRINT_KINDS: { kind: string; labelKey: TranslationKey }[] = [
   { kind: 'thermal58', labelKey: 'print.thermal58' },
@@ -16,11 +18,16 @@ const PRINT_KINDS: { kind: string; labelKey: TranslationKey }[] = [
 ];
 
 interface Line { productId: string; qty: string; unitPrice: string; discount: string }
+/** Human order code (ORD-xxxxx). The API row field is `code`
+ *  (shipments/returns join it as `orderCode`); there is no `orderNo`
+ *  field — reading it fell back to the raw UUID `id`. Never show `id`. */
+export const orderCode = (r: Row | null | undefined): string =>
+  String(v(r, 'code', 'orderCode', 'order_code') ?? '—');
 const initials = (name: string) => name.trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '?';
 
 export function PrintPreview({ orderId, kind, onClose }: { orderId: any; kind: string; onClose: () => void }) {
-  const { t } = useI18n();
-  const { data, error, loading } = useLoad(() => call('print.render', { kind, orderId }), [orderId, kind]);
+  const { t, lang } = useI18n();
+  const { data, error, loading } = useLoad(() => call('print.render', { kind, orderId, lang }), [orderId, kind, lang]);
   const frame = useRef<HTMLIFrameElement>(null);
   const html = typeof data === 'string' ? data : data?.html;
   return (
@@ -46,7 +53,6 @@ function OrderForm({ initial, onClose, onSaved }: { initial?: Row | null; onClos
   const { toast, confirm } = useUi();
   const { run, busy } = useAction();
   const editing = !!initial?.id;
-  const [couriers, setCouriers] = useState<Row[]>([]);
   const [f, setF] = useState({
     customerId: String(v(initial, 'customerId', 'customer_id') ?? ''),
     customerName: String(v(initial, 'customerName', 'customer_name') ?? ''),
@@ -55,7 +61,7 @@ function OrderForm({ initial, onClose, onSaved }: { initial?: Row | null; onClos
     address: String(v(initial, 'address') ?? ''),
     deliveryCharge: String(toTaka(v(initial, 'deliveryChargePaisa', 'delivery_charge_paisa')) || ''),
     advance: String(toTaka(v(initial, 'advancePaisa', 'advance_paisa')) || ''),
-    paymentMethod: String(v(initial, 'paymentMethod', 'payment_method') ?? 'Cash'),
+    paymentMethod: canonicalMethod(v(initial, 'paymentMethod', 'payment_method') ?? 'cash'),
     courierId: String(v(initial, 'courierId', 'courier_id') ?? ''),
     trackingId: String(v(initial, 'trackingId', 'tracking_id') ?? ''),
     notes: String(v(initial, 'notes') ?? ''),
@@ -76,10 +82,6 @@ function OrderForm({ initial, onClose, onSaved }: { initial?: Row | null; onClos
       return d?.f && Array.isArray(d?.lines) ? d : null; } catch { return null; }
   });
   const [draftDismissed, setDraftDismissed] = useState(false);
-
-  useEffect(() => {
-    call('couriers.list', { limit: 200 }).then((d) => setCouriers(asRows(d))).catch(() => {});
-  }, []);
 
   // Autosave a new-order draft locally; cleared on successful create.
   useEffect(() => {
@@ -104,6 +106,7 @@ function OrderForm({ initial, onClose, onSaved }: { initial?: Row | null; onClos
   };
   const pickCustomer = (customerId: string, c: Row | null) => {
     setF((s) => ({ ...s, customerId,
+      customerName: c ? nameOf(c, s.customerName) : s.customerName,
       phone: c ? String(v(c, 'phone') ?? s.phone) : s.phone,
       altPhone: c ? String(v(c, 'altPhone', 'alt_phone') ?? s.altPhone) : s.altPhone,
       address: c ? String(v(c, 'address') ?? s.address) : s.address }));
@@ -138,7 +141,7 @@ function OrderForm({ initial, onClose, onSaved }: { initial?: Row | null; onClos
       if (err instanceof ApiError && err.code === 'DUPLICATE_WARNING' && !allowDuplicate) {
         const matches = Array.isArray(err.matches) ? err.matches : [];
         const detail = matches.length
-          ? matches.map((m: Row) => `#${v(m, 'orderNo', 'id')} — ${v(m, 'customerName', 'phone') ?? ''} ${fmtMoney(v(m, 'totalPaisa'))} (${formatDateLang(lang, v(m, 'createdAt', 'date'))})`).join('\n')
+          ? matches.map((m: Row) => `#${orderCode(m)} — ${v(m, 'customerName', 'phone') ?? ''} ${fmtMoney(v(m, 'totalPaisa'))} (${formatDateLang(lang, v(m, 'createdAt', 'date'))})`).join('\n')
           : err.message;
         if (await confirm(t('orders.possibleDuplicate'),
           t('orders.duplicateBody', { detail }), { okLabel: t('orders.createAnyway') }))
@@ -150,7 +153,7 @@ function OrderForm({ initial, onClose, onSaved }: { initial?: Row | null; onClos
   }
 
   return (
-    <Modal wide title={editing ? t('orders.editTitle', { no: v(initial, 'orderNo', 'id') }) : t('orders.new')} onClose={onClose}
+    <Modal wide title={editing ? t('orders.editTitle', { no: orderCode(initial) }) : t('orders.new')} onClose={onClose}
       footer={<>
         <div className="grow row wrap">
           <span className="chip">{t('common.subtotal')} <b className="money">{fmtMoney(totals.subtotal)}</b></span>
@@ -200,7 +203,7 @@ function OrderForm({ initial, onClose, onSaved }: { initial?: Row | null; onClos
       <h3 className="section-title" style={{ marginTop: 20 }}>{t('nav.products')}</h3>
       {errors.items && <div className="field-err" style={{ marginBottom: 8 }}>{errors.items}</div>}
       {lines.map((l, i) => (
-        <div className="row" key={i} style={{ marginBottom: 9, alignItems: 'flex-end' }}>
+        <div className="row order-line" key={i} style={{ marginBottom: 9, alignItems: 'flex-end' }}>
           <div className="grow"><label>{t('products.product')}</label>
             <EntityPicker entity="products" value={l.productId} placeholder={t('products.searchPlaceholder')}
               emptyLabel={t('orders.noProduct')}
@@ -230,10 +233,12 @@ function OrderForm({ initial, onClose, onSaved }: { initial?: Row | null; onClos
           onChange={(e) => setF({ ...f, advance: e.target.value })} /></Field>
         <Field label={t('orders.paymentMethod')}><select value={f.paymentMethod}
           onChange={(e) => setF({ ...f, paymentMethod: e.target.value })}>
-          {PAYMENT_METHODS.map((m) => <option key={m} value={m}>{paymentMethodLabel(lang, m)}</option>)}</select></Field>
-        <Field label={t('orders.courier')}><select value={f.courierId} onChange={(e) => setF({ ...f, courierId: e.target.value })}>
-          <option value="">{t('orders.noCourierYet')}</option>
-          {couriers.map((c) => <option key={c.id} value={c.id}>{nameOf(c)}</option>)}</select></Field>
+          {METHOD_VALUES.map((m) => <option key={m} value={m}>{methodLabel(lang, m)}</option>)}</select></Field>
+        <Field label={t('orders.courier')}>
+          <EntityPicker entity="couriers" value={f.courierId}
+            placeholder={t('orders.courier')} emptyLabel={t('orders.noCourierYet')}
+            subOf={(r) => String(v(r, 'phone') ?? '')}
+            onChange={(id) => setF({ ...f, courierId: id })} /></Field>
         <Field label={t('orders.trackingId')}><input value={f.trackingId}
           onChange={(e) => setF({ ...f, trackingId: e.target.value })} /></Field>
         <Field label={`${t('common.notes')} / ${t('orders.instructions')}`}><input value={f.notes}
@@ -307,6 +312,7 @@ export default function Orders() {
   const [print, setPrint] = useState<{ orderId: any; kind: string } | null>(null);
   const [menuFor, setMenuFor] = useState<any>(null);
   const [detail, setDetail] = useState<Row | null>(null);
+  const [visibleCount, setVisibleCount] = useState(100);
 
   const effectiveSearch = search || globalSearch;
   const { data, error, loading, reload } = useLoad(
@@ -314,6 +320,20 @@ export default function Orders() {
       filters: status === 'all' ? undefined : { status } }),
     [effectiveSearch, status]);
   const orders = asRows(data);
+  const visibleOrders = orders.slice(0, visibleCount);
+  useEffect(() => { setVisibleCount(100); }, [effectiveSearch, status]);
+  // Close the row print menu on outside click / Escape.
+  useEffect(() => {
+    if (menuFor === null) return;
+    const onDown = (e: MouseEvent) => {
+      if (!(e.target as HTMLElement).closest('.menu-wrap')) setMenuFor(null);
+    };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setMenuFor(null); };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => { document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey); };
+  }, [menuFor]);
 
   useEffect(() => { if (newOrderSignal > 0 && !locked && can('orders', 'create')) setForm({ open: true }); },
     [newOrderSignal]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -337,14 +357,13 @@ export default function Orders() {
           title={locked ? t('demo.disabled') : undefined} onClick={() => setForm({ open: true })}>
           <Plus size={16} /> {t('orders.new')} <span className="kbd">Ctrl+N</span></button>}
       </PageHead>
-      <div className="toolbar filter-bar">
+      <div className="toolbar filter-bar orders-filter">
         <SearchInput value={search} onChange={setSearch} placeholder={t('orders.searchPlaceholder')} />
-        <div className="tabs">
+        <div className="tabs" style={{ flex: '1 1 100%', borderRadius: 18, overflow: 'visible' }}>
           {['all', ...ORDER_STATUSES].map((s) => (
             <button key={s} className={status === s ? 'active' : ''} onClick={() => setStatus(s)}>{statusLabel(lang, s)}</button>))}
         </div>
-        <span className="grow" />
-        <span className="chip"><ShoppingBag size={14} /> {t('orders.shown', { count: orders.length })}</span>
+        {!loading && !error && <span className="chip"><ShoppingBag size={14} /> {t('orders.shown', { count: orders.length })}</span>}
         <DensityToggle />
       </div>
       {selected.size > 0 && (can('orders', 'edit') || locked) && (
@@ -392,30 +411,39 @@ export default function Orders() {
               <button className="btn gold" disabled={locked} title={locked ? t('demo.disabled') : undefined}
                 onClick={() => setForm({ open: true })}><Plus size={16} /> {t('orders.new')}</button>)} /></div>
         : (
-          <div className="table-wrap"><table className="orders-table">
+          <div className="table-wrap scroll-area"><table className="orders-table">
+            <colgroup><col className="col-check" /><col className="col-order" />
+              <col className="col-customer" /><col className="col-status" />
+              <col className="col-courier" /><col className="col-money" />
+              <col className="col-money col-advance" /><col className="col-remaining" />
+              <col className="col-actions" /></colgroup>
             <thead><tr><th><input type="checkbox" style={{ width: 'auto' }} disabled={locked}
                 title={locked ? t('demo.disabled') : t('orders.selectAllShown')} aria-label={t('orders.selectAllShown')}
                 checked={orders.length > 0 && orders.every((o) => selected.has(o.id))}
                 onChange={(e) => setSelected(e.target.checked ? new Set(orders.map((o) => o.id)) : new Set())} /></th><th>{t('orders.order')}</th><th>{t('orders.customer')}</th><th>{t('common.status')}</th><th>{t('orders.courierTracking')}</th>
               <th className="right">{t('common.total')}</th><th className="right">{t('orders.advance')}</th><th className="right">{t('orders.remaining')}</th><th></th></tr></thead>
-            <tbody>{orders.map((o) => {
+            <tbody>{visibleOrders.map((o, rowIdx) => {
               const total = Number(v(o, 'totalPaisa', 'total_paisa', 'total') ?? 0);
-              const advance = Number(v(o, 'advancePaisa', 'advance_paisa', 'paidPaisa') ?? 0);
-              const remaining = Number(v(o, 'remainingPaisa', 'remaining_paisa') ?? total - advance);
+              const advance = Number(v(o, 'advancePaisa', 'advance_paisa') ?? 0);
+              // paid_paisa includes advance + later payments/settlements;
+              // total - advance overstated the balance after a part payment.
+              const paid = Number(v(o, 'paidPaisa', 'paid_paisa') ?? advance);
+              const remaining = Math.max(0, total - paid);
               return (
                 <tr key={o.id}>
                   <td><input type="checkbox" style={{ width: 'auto' }} checked={selected.has(o.id)}
                     disabled={locked} title={locked ? t('demo.disabled') : undefined}
                     onChange={() => toggle(o.id)} aria-label={t('orders.selectOrder')} /></td>
-                  <td><b>#{v(o, 'orderNo', 'order_no', 'id')}</b>
-                    <div className="muted small">{formatDateLang(lang, v(o, 'createdAt', 'created_at', 'date'))}</div></td>
+                  <td><b className="cell-code">#{orderCode(o)}</b>
+                    <span className="muted small cell-sub nowrap">{formatDateLang(lang, v(o, 'createdAt', 'created_at', 'date'))}</span></td>
                   <td><div className="row">
                     <span className="avatar" aria-hidden>{initials(String(v(o, 'customerName', 'customer_name') ?? '?'))}</span>
-                    <div>{v(o, 'customerName', 'customer_name') ?? '—'}
-                      <div className="muted small">{v(o, 'phone', 'customerPhone') ?? ''}</div></div>
+                    <div className="cust-cell">
+                      <span className="cell-truncate" title={String(v(o, 'customerName', 'customer_name') ?? '')}>{v(o, 'customerName', 'customer_name') ?? '—'}</span>
+                      <span className="muted small cell-sub nowrap">{v(o, 'phone', 'customerPhone') ?? ''}</span></div>
                   </div></td>
                   <td>{can('orders', 'edit') || locked
-                    ? <select value={o.status} style={{ width: 'auto' }} aria-label={t('orders.statusLabel')}
+                    ? <select value={o.status} data-status={String(o.status ?? '')} aria-label={t('orders.statusLabel')}
                         disabled={locked} title={locked ? t('demo.disabled') : undefined}
                         onChange={(e) => run(async () => {
                           await call('orders.setStatus', { id: o.id, status: e.target.value }); reload();
@@ -423,12 +451,12 @@ export default function Orders() {
                         {ORDER_STATUSES.map((s) => <option key={s} value={s}>{statusLabel(lang, s)}</option>)}
                       </select>
                     : <StatusBadge status={o.status} />}</td>
-                  <td>{v(o, 'courierName', 'courier_name') ?? '—'}
-                    <div className="muted small">{v(o, 'trackingId', 'tracking_id') ?? ''}</div></td>
+                  <td><span className="cell-truncate" title={String(v(o, 'courierName', 'courier_name') ?? '')}>{v(o, 'courierName', 'courier_name') ?? '—'}</span>
+                    <span className="muted small cell-sub nowrap">{v(o, 'trackingId', 'tracking_id') ?? v(o, 'internalTrackingId', 'internal_tracking_id') ?? ''}</span></td>
                   <td className="right nowrap money">{fmtMoney(total)}</td>
                   <td className="right nowrap money muted">{fmtMoney(advance)}</td>
                   <td className="right nowrap money"><b>{fmtMoney(remaining)}</b></td>
-                  <td className="nowrap right">
+                  <td className="nowrap right"><div className="orders-actions">
                     <button className="btn sm outline" title={t('orders.viewDetails')} onClick={() => run(async () =>
                       setDetail(await call('orders.get', { id: o.id })))}><Eye size={15} /> {t('common.view')}</button>{' '}
                     {(can('orders', 'edit') || locked) && <button className="icon-btn ghost" disabled={locked}
@@ -441,9 +469,10 @@ export default function Orders() {
                     {can('orders', 'print') && (
                       <span className="menu-wrap">
                         <button className="btn sm outline" title={t('orders.printTitle')}
+                          aria-haspopup="menu" aria-expanded={menuFor === o.id}
                           onClick={() => setMenuFor(menuFor === o.id ? null : o.id)}><Printer size={15} /> {t('common.print')}</button>
                         {menuFor === o.id && (
-                          <div className="menu">
+                          <div className={`menu${rowIdx >= visibleOrders.length - 2 ? ' menu-up' : ''}`} role="menu">
                             {PRINT_KINDS.map((p) => (
                               <button key={p.kind} onClick={() => { setMenuFor(null); setPrint({ orderId: o.id, kind: p.kind }); }}>
                                 <Printer size={15} /> {t(p.labelKey)}</button>))}
@@ -452,32 +481,38 @@ export default function Orders() {
                     {(can('orders', 'delete') || locked) && o.status !== 'cancelled' && (
                       <button className="icon-btn ghost" disabled={locked}
                         title={locked ? t('demo.disabled') : t('orders.cancelOrder')} onClick={async () => {
-                        if (await confirm(t('orders.cancelConfirm'), t('orders.cancelBody', { no: v(o, 'orderNo', 'id') }),
+                        if (await confirm(t('orders.cancelConfirm'), t('orders.cancelBody', { no: orderCode(o) }),
                           { danger: true, okLabel: t('orders.cancelOrder') }))
                           run(async () => { await call('orders.cancel', { id: o.id }); reload(); }, t('orders.cancelled'));
-                      }}><Trash2 size={16} color="var(--danger)" /></button>)}
-                  </td>
+                      }}><Ban size={16} color="var(--danger)" /></button>)}
+                    </div></td>
                 </tr>);
             })}</tbody>
             <tfoot><tr>
               <td colSpan={5}>{t('orders.shown', { count: orders.length })}</td>
               <td className="right nowrap money">{fmtMoney(orders.reduce((s, o) => s + Number(v(o, 'totalPaisa', 'total_paisa', 'total') ?? 0), 0))}</td>
-              <td className="right nowrap money">{fmtMoney(orders.reduce((s, o) => s + Number(v(o, 'advancePaisa', 'advance_paisa', 'paidPaisa') ?? 0), 0))}</td>
+              <td className="right nowrap money">{fmtMoney(orders.reduce((s, o) => s + Number(v(o, 'advancePaisa', 'advance_paisa') ?? 0), 0))}</td>
               <td className="right nowrap money">{fmtMoney(orders.reduce((s, o) => {
                 const t = Number(v(o, 'totalPaisa', 'total_paisa', 'total') ?? 0);
-                const a = Number(v(o, 'advancePaisa', 'advance_paisa', 'paidPaisa') ?? 0);
-                return s + Number(v(o, 'remainingPaisa', 'remaining_paisa') ?? t - a);
+                const a = Number(v(o, 'paidPaisa', 'paid_paisa', 'advancePaisa', 'advance_paisa') ?? 0);
+                return s + Math.max(0, t - a);
               }, 0))}</td>
               <td />
             </tr></tfoot>
           </table></div>
         ))}
+      {!loading && !error && orders.length > visibleOrders.length && (
+        <div className="table-foot row" style={{ marginTop: 8, border: '1px solid var(--border)', borderRadius: 'var(--radius)' }}>
+          <span className="small muted grow">{t('orders.shown', { count: fmtNum(visibleOrders.length) })} / {fmtNum(orders.length)}</span>
+          <button className="btn sm outline" onClick={() => setVisibleCount((c) => c + 100)}>
+            {t('common.showMore')} ({fmtNum(orders.length)})</button>
+        </div>)}
       {form.open && <OrderForm initial={form.order} onClose={() => setForm({ open: false })} onSaved={reload} />}
       {print && <PrintPreview orderId={print.orderId} kind={print.kind} onClose={() => setPrint(null)} />}
       {detail && (
-        <Modal wide title={t('orders.detailTitle', { no: v(detail, 'orderNo', 'id') })} onClose={() => setDetail(null)}
+        <Modal wide title={t('orders.detailTitle', { no: orderCode(detail) })} onClose={() => setDetail(null)}
           footer={<button className="btn" onClick={() => setDetail(null)}>{t('common.close')}</button>}>
-          <div className="grid cols2" style={{ alignItems: 'start' }}>
+          <div className="grid cols2 equal-row">
             <div className="card">
               <div className="card-head"><span className="avatar" aria-hidden>
                 {initials(String(v(detail, 'customerName', 'customer_name') ?? '?'))}</span>
@@ -492,8 +527,14 @@ export default function Orders() {
               <div className="kv">
                 <span className="kv-k">{t('common.status')}</span><span className="kv-v"><StatusBadge status={detail.status} /></span>
                 <span className="kv-k">{t('orders.courier')}</span><span className="kv-v">{v(detail, 'courierName') ?? '—'}</span>
-                <span className="kv-k">{t('orders.trackingId')}</span><span className="kv-v">{v(detail, 'trackingId', 'tracking_id') ?? '—'}</span>
-                <span className="kv-k">{t('orders.paymentMethod')}</span><span className="kv-v">{paymentMethodLabel(lang, v(detail, 'paymentMethod', 'payment_method'))}</span>
+                <span className="kv-k">{t('orders.trackingId')}</span>
+                <span className="kv-v">{v(detail, 'trackingId', 'tracking_id') ?? v(detail, 'internalTrackingId', 'internal_tracking_id') ?? '—'}</span>
+                {v(detail, 'trackingId', 'tracking_id') && v(detail, 'internalTrackingId', 'internal_tracking_id')
+                  && String(v(detail, 'trackingId', 'tracking_id')) !== String(v(detail, 'internalTrackingId', 'internal_tracking_id')) && <>
+                  <span className="kv-k">{t('orders.internalTrackingId')}</span>
+                  <span className="kv-v">{v(detail, 'internalTrackingId', 'internal_tracking_id')}</span></>}
+                <span className="kv-k">{t('orders.paymentMethod')}</span>
+                <span className="kv-v"><MethodBadge lang={lang} method={v(detail, 'paymentMethod', 'payment_method')} /></span>
                 <span className="kv-k">{t('orders.orderDate')}</span><span className="kv-v">{formatDateLang(lang, v(detail, 'createdAt', 'created_at', 'date'))}</span>
               </div>
             </div>
@@ -508,16 +549,16 @@ export default function Orders() {
             </div>)}
           <h3 className="section-title" style={{ marginTop: 18 }}>{t('orders.items')}</h3>
           {Array.isArray(detail.items) && detail.items.length ? (
-            <table style={{ minWidth: 0 }}><thead><tr><th>{t('products.product')}</th><th className="right">{t('common.qty')}</th><th className="right">{t('orders.unitPrice')}</th><th className="right">{t('common.discount')}</th><th className="right">{t('orders.lineTotal')}</th></tr></thead>
+            <div className="table-wrap scroll-area detail-items"><table className="detail-items-table"><thead><tr><th>{t('products.product')}</th><th className="right">{t('common.qty')}</th><th className="right">{t('orders.unitPrice')}</th><th className="right">{t('common.discount')}</th><th className="right">{t('orders.lineTotal')}</th></tr></thead>
               <tbody>{detail.items.map((i: Row, ix: number) => (
-                <tr key={ix}><td>{v(i, 'productName', 'name') ?? `#${v(i, 'productId', 'product_id')}`}</td>
+                <tr key={ix}><td><span className="cell-truncate" title={String(v(i, 'productName', 'name') ?? '')}>{v(i, 'productName', 'name') ?? '—'}</span></td>
                   <td className="right num">{v(i, 'qty', 'quantity')}</td>
                   <td className="right money">{fmtMoney(v(i, 'unitPricePaisa', 'unit_price_paisa'))}</td>
                   <td className="right money muted">{fmtMoney(v(i, 'discountPaisa', 'discount_paisa'))}</td>
                   <td className="right money"><b>{fmtMoney(
                     Number(v(i, 'unitPricePaisa', 'unit_price_paisa') ?? 0) * Number(v(i, 'qty', 'quantity') ?? 0)
                     - Number(v(i, 'discountPaisa', 'discount_paisa') ?? 0))}</b></td></tr>))}
-              </tbody></table>
+              </tbody></table></div>
           ) : <Empty msg={t('orders.noItems')} />}
           <div className="divider" />
           <div className="kv" style={{ maxWidth: 440, marginLeft: 'auto' }}>
@@ -528,7 +569,7 @@ export default function Orders() {
             <span className="kv-k">{t('orders.advancePaid')}</span>
             <span className="kv-v money">{fmtMoney(v(detail, 'advancePaisa', 'advance_paisa'))}</span>
             <span className="kv-k">{t('orders.remainingCod')}</span>
-            <span className="kv-v money kv-total">{fmtMoney(v(detail, 'remainingPaisa', 'remaining_paisa'))}</span>
+            <span className="kv-v money kv-total">{fmtMoney(v(detail, 'duePaisa', 'codAmountPaisa', 'remainingPaisa', 'remaining_paisa') ?? Math.max(0, Number(v(detail, 'totalPaisa', 'total_paisa') ?? 0) - Number(v(detail, 'paidPaisa', 'paid_paisa') ?? 0)))}</span>
           </div>
           {detail.notes && <div className="banner" style={{ marginTop: 14 }}><span><b>{t('common.notes')}:</b> {detail.notes}</span></div>}
           <OrderTimeline orderId={detail.id} />

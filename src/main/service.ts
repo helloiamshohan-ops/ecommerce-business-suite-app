@@ -4,7 +4,9 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { openDatabase, tx, SCHEMA_VERSION, type Db } from './db';
+import {
+  openDatabase, tx, SCHEMA_VERSION, internalTrackingIdForOrderCode, type Db,
+} from './db';
 import {
   ApiError, id, nowIso, today, hashPassword, verifyPassword, verifyPasswordDummy,
   assertPasswordPolicy, newToken,
@@ -46,6 +48,101 @@ export interface ServiceOptions {
 
 type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 type Params = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+
+/**
+ * Canonical payment methods (owner contract, v0.2.1): the ONLY values the
+ * core stores in payments/expenses/income/settlements.method and (plus the
+ * order-only 'cod'/'exchange') orders.payment_method. Renderer/i18n tracks
+ * must send these codes and label them via PAYMENT_METHOD_LABELS (BN labels
+ * live in the renderer dictionaries). Legacy stored values from older
+ * builds ('bank_transfer', 'mobile_banking', 'other', display strings such
+ * as 'Bank Transfer'/'bKash') are normalised on input by
+ * normalizePaymentMethod, so existing databases keep working — there is no
+ * CHECK constraint on any method column, so no migration is required.
+ * Internal non-cash codes ('exchange_credit' payments, expense methods
+ * 'courier_deduction'/'settlement'/'adjustment') are system-generated only
+ * and are rejected from user input.
+ */
+export const PAYMENT_METHODS = [
+  'cash', 'bank', 'card', 'bkash', 'nagad', 'rocket', 'upay', 'other_mfs',
+] as const;
+export type PaymentMethodCode = (typeof PAYMENT_METHODS)[number];
+export const PAYMENT_METHOD_LABELS: Record<PaymentMethodCode, string> = {
+  cash: 'Cash', bank: 'Bank', bkash: 'bKash', nagad: 'Nagad',
+  rocket: 'Rocket', upay: 'Upay', card: 'Card', other_mfs: 'Other MFS',
+};
+/** Account `type` each method settles into when no named account matches.
+ *  Custom account names/types are kept: a user-renamed account still
+ *  receives its method's money via this type fallback. */
+export const PAYMENT_METHOD_ACCOUNT_TYPE: Record<PaymentMethodCode, string> = {
+  cash: 'cash', bank: 'bank', card: 'bank', bkash: 'mobile_banking',
+  nagad: 'mobile_banking', rocket: 'mobile_banking', upay: 'mobile_banking',
+  other_mfs: 'mobile_banking',
+};
+const PAYMENT_METHOD_ALIASES: Record<string, PaymentMethodCode> = {
+  cash: 'cash', bank: 'bank', bank_transfer: 'bank', banktransfer: 'bank',
+  bkash: 'bkash', nagad: 'nagad', rocket: 'rocket', upay: 'upay',
+  card: 'card', other_mfs: 'other_mfs', othermfs: 'other_mfs',
+  mobile_banking: 'other_mfs', mobilebanking: 'other_mfs',
+  other_mobile_banking: 'other_mfs', other: 'other_mfs',
+};
+/** Normalise any accepted spelling to the canonical code; throws ApiError
+ *  for anything else (fail closed — an unknown method must never silently
+ *  land in the cash account). `allowCod` is for orders.payment_method,
+ *  where 'cod' (collect on delivery) and the internal 'exchange' are
+ *  legitimate non-payment states. */
+export function normalizePaymentMethod(
+  value: unknown, opts: { allowCod?: boolean } = {},
+): PaymentMethodCode | 'cod' | 'exchange' {
+  const key = String(value ?? '').trim().toLowerCase()
+    .replace(/[\s-]+/g, '_');
+  if (opts.allowCod && (key === 'cod' || key === 'cash_on_delivery')) return 'cod';
+  if (opts.allowCod && key === 'exchange') return 'exchange';
+  const code = PAYMENT_METHOD_ALIASES[key];
+  if (!code) {
+    throw new ApiError(
+      `Invalid payment method: ${String(value ?? '')}. ` +
+      `Use one of: ${PAYMENT_METHODS.join(', ')}${opts.allowCod ? ', cod' : ''}.`);
+  }
+  return code;
+}
+
+/** Display label for any stored method value (canonical, legacy or
+ *  internal system code) — used by CSV exports so files never leak raw
+ *  enum codes (DA-004/DA-007). */
+export function paymentMethodDisplayLabel(value: unknown): string {
+  const raw = String(value ?? '').trim();
+  try {
+    return PAYMENT_METHOD_LABELS[normalizePaymentMethod(raw) as PaymentMethodCode];
+  } catch { /* internal/legacy code below */ }
+  const internal: Record<string, string> = {
+    cod: 'Cash on Delivery', exchange: 'Exchange', exchange_credit: 'Exchange Credit',
+    courier_deduction: 'Courier Deduction', settlement: 'Settlement',
+    adjustment: 'Adjustment',
+  };
+  return internal[raw.toLowerCase()] ??
+    raw.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+type CsvColumn = { key: string; label: string; money?: boolean; method?: boolean };
+/** DA-007: core CSV exports use human headers and taka amounts (never
+ *  `*_paisa` columns or raw method codes). Money cells are plain taka
+ *  numbers (e.g. 1250.5) so spreadsheets can sum them. */
+function humanCsv(columns: CsvColumn[], rows: Row[]): string {
+  const mapped = rows.map((r) => {
+    const out: Row = {};
+    for (const c of columns) {
+      const v = r[c.key];
+      out[c.key] = c.money
+        ? (v === null || v === undefined ? '' : Number(v) / 100)
+        : c.method ? paymentMethodDisplayLabel(v)
+        : v;
+    }
+    return out;
+  });
+  return toCsv(columns.map((c) => c.key), mapped,
+    columns.map((c) => c.label));
+}
 
 /** Deterministic JSON (sorted keys) for request hashing. */
 function stableStringify(value: unknown): string {
@@ -170,7 +267,11 @@ const ENTITIES: Record<string, EntityCfg> = {
   expenseCategories: { table: 'expense_categories', softDelete: true, search: ['name'], columns: ['name'] },
   incomeCategories: { table: 'income_categories', softDelete: true, search: ['name'], columns: ['name'] },
   accounts: { table: 'accounts', softDelete: true, search: ['name', 'type'],
-    columns: ['name', 'type', 'opening_balance_paisa'] },
+    columns: ['name', 'type', 'opening_balance_paisa'],
+    // Owner display order: Cash, Bank, Card, bKash, Nagad, Rocket, Upay, Other MFS
+    orderBy: `CASE lower(name) WHEN 'cash' THEN 0 WHEN 'bank' THEN 1 WHEN 'card' THEN 2
+      WHEN 'bkash' THEN 3 WHEN 'nagad' THEN 4 WHEN 'rocket' THEN 5 WHEN 'upay' THEN 6
+      WHEN 'other mfs' THEN 7 ELSE 8 END, created_at` },
   employees: { table: 'employees', softDelete: true, search: ['name', 'phone', 'role_title'],
     columns: ['name', 'phone', 'role_title', 'salary_paisa', 'joined_at', 'active', 'notes'] },
   notes: { table: 'notes', softDelete: true, search: ['title', 'body'], columns: ['title', 'body'] },
@@ -616,8 +717,9 @@ export class ZorvianService {
       const owner = this.one('SELECT id FROM roles WHERE is_owner = 1') as Row;
       this.run('INSERT INTO users(id,username,password_hash,name,role_id,active,created_at) VALUES(?,?,?,?,?,1,?)',
         id(), adminUsername, hashPassword(adminPassword), optString(p.ownerName) ?? 'Owner', owner.id, nowIso());
-      const accounts: [string, string][] = [['Cash', 'cash'], ['Bank', 'bank'], ['bKash', 'mobile_banking'],
-        ['Nagad', 'mobile_banking'], ['Rocket', 'mobile_banking']];
+      const accounts: [string, string][] = [['Cash', 'cash'], ['Bank', 'bank'], ['Card', 'bank'],
+        ['bKash', 'mobile_banking'], ['Nagad', 'mobile_banking'], ['Rocket', 'mobile_banking'],
+        ['Upay', 'mobile_banking'], ['Other MFS', 'mobile_banking']];
       for (const [name, type] of accounts) {
         this.run('INSERT INTO accounts(id,name,type,opening_balance_paisa,balance_paisa,created_at) VALUES(?,?,?,?,0,?)',
           id(), name, type, 0, nowIso());
@@ -627,11 +729,13 @@ export class ZorvianService {
         'Returns', 'Printing', 'Maintenance', 'Settlement Difference', 'Other']) {
         this.run('INSERT OR IGNORE INTO expense_categories(id,name,created_at) VALUES(?,?,?)', id(), name, nowIso());
       }
-      for (const name of ['Sales', 'Delivery Charge', 'Other Income', 'Settlement Difference']) {
+      // DA-042: income has its own category set (never expense categories).
+      for (const name of ['Sales', 'Delivery Charge', 'Commission', 'Supplier Cashback',
+        'Other Income', 'Settlement Difference']) {
         this.run('INSERT OR IGNORE INTO income_categories(id,name,created_at) VALUES(?,?,?)', id(), name, nowIso());
       }
       const defaults: Record<string, unknown> = {
-        currency: 'BDT', currencySymbol: '৳', dateFormat: 'DD/MM/YYYY', theme: 'light',
+        currency: 'BDT', currencySymbol: '৳', dateFormat: 'DD MMM YYYY', theme: 'light',
         printHeader: '', printFooter: 'Thank you for your order.', returnPolicy: '',
         lowStockThreshold: 5, backupDir: '', autoBackup: false,
         autoBackupIntervalHours: 24, autoBackupKeep: 14,
@@ -734,7 +838,41 @@ export class ZorvianService {
                    ORDER BY ${cfg.orderBy ?? 'rowid DESC'} LIMIT ? OFFSET ?`;
       const rows = this.all(sql, ...args, limit, offset);
       const total = this.one(`SELECT COUNT(*) AS n FROM ${cfg.table} ${where.length ? 'WHERE ' + where.join(' AND ') : ''}`, ...args);
-      return { rows: pubAll(rows), total: Number(total?.n ?? rows.length) };
+      const out = pubAll(rows) as Row[];
+      // DA-010: list rows carry real aggregates (the customers/suppliers
+      // tables render Total purchases / Due from the list DTO; without
+      // these every row showed ৳0). One grouped query for the page.
+      if ((entity === 'customers' || entity === 'suppliers') && out.length) {
+        const ids = out.map((r) => String(r.id));
+        const marks = ids.map(() => '?').join(',');
+        const agg = entity === 'customers'
+          ? this.all(`SELECT o.customer_id AS pid, COUNT(*) AS orders,
+                COALESCE(SUM(o.total_paisa),0) AS total_value,
+                COALESCE(SUM(o.paid_paisa),0) AS paid,
+                COALESCE(SUM(CASE WHEN o.status NOT IN ('cancelled','returned')
+                  THEN ${ORDER_DUE_SQL} ELSE 0 END),0) AS due
+              FROM orders o WHERE o.deleted_at IS NULL AND o.customer_id IN (${marks})
+              GROUP BY o.customer_id`, ...ids)
+          : this.all(`SELECT pu.supplier_id AS pid, COUNT(*) AS orders,
+                COALESCE(SUM(pu.total_paisa),0) AS total_value,
+                COALESCE(SUM(pu.paid_paisa),0) AS paid,
+                COALESCE(SUM(pu.total_paisa-pu.paid_paisa),0) AS due
+              FROM purchases pu WHERE pu.supplier_id IN (${marks})
+              GROUP BY pu.supplier_id`, ...ids);
+        const byId = new Map(agg.map((a) => [String(a.pid), a]));
+        for (const r of out) {
+          const a = byId.get(String(r.id));
+          const totalValue = Number(a?.total_value ?? 0);
+          const due = Number(a?.due ?? 0);
+          r.totalOrders = Number(a?.orders ?? 0);
+          r.totalPurchasePaisa = totalValue;
+          r.totalPurchaseValuePaisa = totalValue;
+          r.paidPaisa = Number(a?.paid ?? 0);
+          r.duePaisa = due;
+          r.outstandingDuePaisa = due;
+        }
+      }
+      return { rows: out, total: Number(total?.n ?? rows.length) };
     }
     if (action === 'get') {
       const row = this.one(`SELECT * FROM ${cfg.table} WHERE id = ?`, reqString(p.id, 'id'));
@@ -865,14 +1003,17 @@ export class ZorvianService {
       FROM orders o WHERE o.customer_id=? AND o.deleted_at IS NULL`, customerId) as Row;
     const returns = this.one('SELECT COUNT(*) AS n FROM returns r JOIN orders o ON o.id=r.order_id WHERE o.customer_id=?', customerId) as Row;
     return { totalOrders: Number(r.orders), totalPurchaseValuePaisa: Number(r.total_value),
-      outstandingDuePaisa: Number(r.due), returnCount: Number(returns.n),
+      totalPurchasePaisa: Number(r.total_value),
+      outstandingDuePaisa: Number(r.due), duePaisa: Number(r.due),
+      returnCount: Number(returns.n),
       recentOrders: pubAll(this.all('SELECT * FROM orders WHERE customer_id=? AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 20', customerId)) };
   }
   private supplierStats(supplierId: string): Row {
     const r = this.one(`SELECT COUNT(*) AS purchases, COALESCE(SUM(total_paisa),0) AS total,
       COALESCE(SUM(total_paisa-paid_paisa),0) AS due FROM purchases WHERE supplier_id=?`, supplierId) as Row;
     return { totalPurchases: Number(r.purchases), totalPurchasePaisa: Number(r.total),
-      outstandingDuePaisa: Number(r.due) };
+      totalPurchaseValuePaisa: Number(r.total),
+      outstandingDuePaisa: Number(r.due), duePaisa: Number(r.due) };
   }
 
   // ---------- inventory / FIFO ----------
@@ -946,15 +1087,20 @@ export class ZorvianService {
       const prod = this.product(productId);
       if (delta > 0) {
         const cost = intField(p.unitCostPaisa, 'unitCostPaisa', Number(prod.purchase_price_paisa), 0);
-        this.addStock(productId, delta, cost, 'adjustment', null, user.id, optString(p.reason) ?? type);
+        this.addStock(productId, delta, cost, 'adjustment', null, user.id,
+          optString(p.reason) ?? (type === 'correction' ? 'Stock correction' : 'Stock adjustment'));
       } else {
-        const cost = this.removeStock(productId, -delta, type, null, user.id, optString(p.reason) ?? type);
+        const cost = this.removeStock(productId, -delta, type, null, user.id,
+          optString(p.reason) ?? (type === 'damage' ? 'Damaged stock'
+            : type === 'lost' ? 'Lost stock' : 'Stock adjustment'));
         if ((type === 'damage' || type === 'lost') && cost > 0) {
           // Damage/loss is a real expense at FIFO cost (no cash movement).
           const cat = this.one("SELECT id FROM expense_categories WHERE name='Damage' AND deleted_at IS NULL");
           this.run(`INSERT INTO expenses(id,category_id,amount_paisa,account_id,method,date,note,ref_type,ref_id,user_id,created_at)
                     VALUES(?,?,?,NULL,'adjustment',?,?,?,?,?,?)`,
-            id(), cat?.id ?? null, cost, today(), `${type}: ${prod.name} × ${-delta}`, 'inventory', productId, user.id, nowIso());
+            id(), cat?.id ?? null, cost, today(),
+            `${type === 'lost' ? 'Lost' : 'Damaged'}: ${prod.name} × ${-delta}`,
+            'inventory', productId, user.id, nowIso());
         }
       }
       return pub(this.product(productId));
@@ -972,14 +1118,19 @@ export class ZorvianService {
 
   // ---------- money / ledger ----------
   private defaultAccountId(method?: string): string | null {
-    const byType: Record<string, string> = { cash: 'cash', bank_transfer: 'bank', bkash: 'mobile_banking',
-      nagad: 'mobile_banking', rocket: 'mobile_banking', mobile_banking: 'mobile_banking' };
-    const nameByMethod: Record<string, string> = { bkash: 'bKash', nagad: 'Nagad', rocket: 'Rocket' };
-    if (method && nameByMethod[method]) {
-      const a = this.one('SELECT id FROM accounts WHERE name=? AND deleted_at IS NULL', nameByMethod[method]);
-      if (a) return String(a.id);
-    }
-    const type = byType[method ?? 'cash'] ?? 'cash';
+    // Canonical code first (legacy spellings normalise); unknown/internal
+    // codes fall back to cash rather than throwing inside money posting.
+    let code: PaymentMethodCode = 'cash';
+    try { code = normalizePaymentMethod(method ?? 'cash') as PaymentMethodCode; }
+    catch { code = 'cash'; }
+    // Prefer the account named for the method (bKash/Nagad/Rocket/Upay/
+    // Card/Other MFS/Bank/Cash — seeded names; a renamed account simply
+    // misses here and is found by type below, so custom naming is kept).
+    const named = this.one(
+      'SELECT id FROM accounts WHERE lower(name)=lower(?) AND deleted_at IS NULL ORDER BY created_at LIMIT 1',
+      PAYMENT_METHOD_LABELS[code]);
+    if (named) return String(named.id);
+    const type = PAYMENT_METHOD_ACCOUNT_TYPE[code];
     const a = this.one('SELECT id FROM accounts WHERE type=? AND deleted_at IS NULL ORDER BY created_at LIMIT 1', type)
       ?? this.one('SELECT id FROM accounts WHERE deleted_at IS NULL ORDER BY created_at LIMIT 1');
     return a ? String(a.id) : null;
@@ -1012,11 +1163,18 @@ export class ZorvianService {
     affectsOrderPaid?: boolean;
   }): string {
     const payId = id();
-    const accountId = opts.nonCash ? null : (opts.accountId ?? this.defaultAccountId(opts.method));
+    // Every cash payment stores a canonical method code; the internal
+    // non-cash 'exchange_credit' is the only exception. Unknown user
+    // methods are rejected here, covering order advance, purchase
+    // payment, payments.create, refunds and settlement allocations.
+    const method = opts.nonCash && opts.method === 'exchange_credit'
+      ? opts.method
+      : normalizePaymentMethod(opts.method) as PaymentMethodCode;
+    const accountId = opts.nonCash ? null : (opts.accountId ?? this.defaultAccountId(method));
     this.run(`INSERT INTO payments(id,direction,party_type,party_id,order_id,purchase_id,amount_paisa,method,account_id,note,date,ref_type,ref_id,user_id,created_at)
               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       payId, opts.direction, opts.partyType, opts.partyId ?? null, opts.orderId ?? null,
-      opts.purchaseId ?? null, opts.amount, opts.method, accountId, opts.note ?? null, opts.date,
+      opts.purchaseId ?? null, opts.amount, method, accountId, opts.note ?? null, opts.date,
       opts.refType ?? null, opts.refId ?? null, opts.userId, nowIso());
     if (!opts.nonCash) {
       this.postLedger(opts.direction, opts.amount, accountId, opts.ledgerCategory,
@@ -1056,8 +1214,15 @@ export class ZorvianService {
     if (p.to ?? f.to) { where.push('o.date <= ?'); args.push(String(p.to ?? f.to).slice(0, 10)); }
     if (p.courierId ?? f.courierId) { where.push('o.courier_id = ?'); args.push(p.courierId ?? f.courierId); }
     if (p.search) {
-      where.push('(o.code LIKE ? OR o.phone LIKE ? OR o.tracking_id LIKE ? OR c.name LIKE ?)');
-      for (let i = 0; i < 4; i++) args.push(`%${String(p.search)}%`);
+      // Code, phone, customer, courier tracking ID and the always-present
+      // internal tracking ID (Track G) — the topbar global search rides on
+      // this same list query. EXISTS also matches a courier ID recorded
+      // only on the shipment row.
+      where.push(`(o.code LIKE ? OR o.phone LIKE ? OR o.tracking_id LIKE ?
+        OR o.internal_tracking_id LIKE ? OR c.name LIKE ?
+        OR EXISTS (SELECT 1 FROM shipments s WHERE s.order_id = o.id
+                   AND (s.tracking_id LIKE ? OR s.internal_tracking_id LIKE ?)))`);
+      for (let i = 0; i < 7; i++) args.push(`%${String(p.search)}%`);
     }
     const rows = this.all(
       `SELECT o.*, c.name AS customer_name, cu.name AS courier_name FROM orders o
@@ -1072,7 +1237,10 @@ export class ZorvianService {
     o.items = pubAll(this.orderItems(orderId));
     o.history = pubAll(this.all('SELECT * FROM order_status_history WHERE order_id=? ORDER BY created_at', orderId));
     o.payments = pubAll(this.all('SELECT * FROM payments WHERE order_id=? ORDER BY created_at', orderId));
-    o.shipments = pubAll(this.all('SELECT * FROM shipments WHERE order_id=? ORDER BY created_at', orderId));
+    o.shipments = pubAll(this.all(
+      `SELECT s.*, COALESCE(s.internal_tracking_id, ?) AS internal_tracking_id
+       FROM shipments s WHERE s.order_id=? ORDER BY s.created_at`,
+      o.internal_tracking_id ?? null, orderId));
     // Amount still to collect FROM THE CUSTOMER: delivered COD held by the
     // courier is not collectable again (customer already paid at the door).
     const courierHeld = (o.shipments as Row[])
@@ -1105,6 +1273,25 @@ export class ZorvianService {
       return { customerId: newId, phone, address: optString(p.address) ?? optString(c.address) };
     }
     return { customerId: null, phone: optString(p.phone), address: optString(p.address) };
+  }
+
+  /** Track G: guarantee the order has its internal tracking ID (and that
+   *  its shipments mirror it), backfilling deterministically from the
+   *  order code for any legacy row that predates schema v4 / was inserted
+   *  outside orderCreate. Returns the ID; never touches the courier
+   *  tracking_id. Caller may be inside a transaction. */
+  private ensureInternalTrackingId(order: Row): string {
+    const existing = typeof order.internal_tracking_id === 'string'
+      ? order.internal_tracking_id.trim() : '';
+    const internalId = existing || internalTrackingIdForOrderCode(String(order.code));
+    if (!existing) {
+      this.run('UPDATE orders SET internal_tracking_id=? WHERE id=?', internalId, order.id);
+      order.internal_tracking_id = internalId;
+    }
+    this.run(`UPDATE shipments SET internal_tracking_id=?
+              WHERE order_id=? AND (internal_tracking_id IS NULL OR internal_tracking_id='')`,
+      internalId, order.id);
+    return internalId;
   }
 
   private orderCreate(p: Params, user: Row): unknown {
@@ -1152,11 +1339,15 @@ export class ZorvianService {
       const date = optString(p.date) ?? today();
       this.run(`INSERT INTO orders(id,code,customer_id,status,date,phone,alt_phone,address,subtotal_paisa,
                 discount_paisa,delivery_charge_paisa,total_paisa,advance_paisa,paid_paisa,payment_method,
-                courier_id,tracking_id,notes,instructions,user_id,created_at,updated_at)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,0,?,?,?,?,?,?,?,?)`,
+                courier_id,tracking_id,internal_tracking_id,notes,instructions,user_id,created_at,updated_at)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,0,?,?,?,?,?,?,?,?,?)`,
         orderId, code, customerId, 'pending', date, phone, optString(p.altPhone), address,
-        subtotal, discountTotal, delivery, total, advance, optString(p.paymentMethod) ?? 'cod',
-        optString(p.courierId), optString(p.trackingId), optString(p.notes),
+        subtotal, discountTotal, delivery, total, advance,
+        normalizePaymentMethod(optString(p.paymentMethod) ?? 'cod', { allowCod: true }),
+        optString(p.courierId), optString(p.trackingId),
+        // Internal tracking ID from birth (Track G): a slip can always
+        // print a Tracking ID, courier ID or not.
+        internalTrackingIdForOrderCode(code), optString(p.notes),
         optString(p.instructions), user.id, nowIso(), nowIso());
       for (const l of lines) {
         this.run(`INSERT INTO order_items(id,order_id,product_id,product_name,qty,unit_price_paisa,discount_paisa,total_paisa)
@@ -1167,8 +1358,15 @@ export class ZorvianService {
       this.run('INSERT INTO order_status_history(id,order_id,from_status,to_status,user_id,created_at) VALUES(?,?,NULL,?,?,?)',
         id(), orderId, 'pending', user.id, nowIso());
       if (advance > 0) {
+        const advanceMethod = normalizePaymentMethod(
+          optString(p.paymentMethod) ?? 'cash', { allowCod: true });
         this.recordPayment({ direction: 'in', partyType: 'customer', partyId: customerId, orderId,
-          amount: advance, method: optString(p.paymentMethod) ?? 'cash', accountId: optString(p.accountId),
+          // A COD order's advance was still received somehow; cash is the
+          // honest default when no channel was named. 'exchange' advances
+          // are recorded by the returns flow, never here.
+          amount: advance,
+          method: advanceMethod === 'cod' || advanceMethod === 'exchange' ? 'cash' : advanceMethod,
+          accountId: optString(p.accountId),
           note: `Advance for ${code}`, date, userId: user.id, ledgerCategory: 'advance' });
       }
       if (p.courierId || p.trackingId) this.ensureShipment(orderId, p, user);
@@ -1180,22 +1378,27 @@ export class ZorvianService {
   private ensureShipment(orderId: string, p: Params, user: Row): Row {
     const existing = this.one('SELECT * FROM shipments WHERE order_id=? ORDER BY created_at DESC LIMIT 1', orderId);
     const order = this.orderRow(orderId);
+    // Shipment rows mirror the order's internal tracking ID (Track G);
+    // a courier trackingId here supplements it, never overwrites it.
+    const internalId = this.ensureInternalTrackingId(order);
     // cod_amount is the ORIGINAL receivable; orders.paid_paisa includes
     // settled COD, so re-derive as settled + still-unpaid balance.
     const cod = Number(existing?.settled_amount_paisa ?? 0) +
       Math.max(0, Number(order.total_paisa) - Number(order.paid_paisa));
     if (existing) {
       this.run(`UPDATE shipments SET courier_id=COALESCE(?,courier_id), tracking_id=COALESCE(?,tracking_id),
-                courier_charge_paisa=?, cod_amount_paisa=?, updated_at=? WHERE id=?`,
-        optString(p.courierId), optString(p.trackingId),
+                internal_tracking_id=?, courier_charge_paisa=?, cod_amount_paisa=?, updated_at=? WHERE id=?`,
+        optString(p.courierId), optString(p.trackingId), internalId,
         intField(p.courierChargePaisa, 'courierChargePaisa', Number(existing.courier_charge_paisa), 0),
         cod, nowIso(), existing.id);
       return this.one('SELECT * FROM shipments WHERE id=?', existing.id) as Row;
     }
     const shipId = id();
-    this.run(`INSERT INTO shipments(id,order_id,courier_id,tracking_id,delivery_charge_paisa,courier_charge_paisa,
-              cod_amount_paisa,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)`,
+    this.run(`INSERT INTO shipments(id,order_id,courier_id,tracking_id,internal_tracking_id,
+              delivery_charge_paisa,courier_charge_paisa,
+              cod_amount_paisa,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
       shipId, orderId, optString(p.courierId) ?? order.courier_id, optString(p.trackingId) ?? order.tracking_id,
+      internalId,
       Number(order.delivery_charge_paisa), intField(p.courierChargePaisa, 'courierChargePaisa', 0, 0),
       cod, 'pending', nowIso(), nowIso());
     void user;
@@ -1347,9 +1550,14 @@ export class ZorvianService {
     const data = (p.data ?? p) as Params;
     return tx(this.db, () => {
       const order = this.orderRow(orderId);
+      // trackingId = courier ID (supplements the internal ID, Track G);
+      // internalTrackingId is system-generated and never client-editable.
       const editable = ['phone', 'altPhone', 'address', 'notes', 'instructions', 'trackingId', 'courierId', 'paymentMethod'];
       const cols: Row = {};
       for (const k of editable) if (data[k] !== undefined) cols[camelToSnake(k)] = optString(data[k]);
+      if (cols.payment_method !== undefined && cols.payment_method !== null) {
+        cols.payment_method = normalizePaymentMethod(cols.payment_method, { allowCod: true });
+      }
       if (data.deliveryChargePaisa !== undefined) {
         if (Number(order.revenue_recognized) === 1) throw new ApiError('Cannot change delivery charge after delivery');
         const delivery = intField(data.deliveryChargePaisa, 'deliveryChargePaisa', 0, 0);
@@ -1382,8 +1590,17 @@ export class ZorvianService {
   }
   private ordersCsv(p: Params): string {
     const { rows } = this.ordersList({ ...p, limit: 1000 }) as { rows: Row[] };
-    const cols = ['code', 'date', 'customer_name', 'phone', 'status', 'total_paisa', 'paid_paisa', 'advance_paisa', 'delivery_charge_paisa', 'tracking_id'];
-    return toCsv(cols, rows);
+    return humanCsv([
+      { key: 'code', label: 'Order No' }, { key: 'date', label: 'Date' },
+      { key: 'customer_name', label: 'Customer' }, { key: 'phone', label: 'Phone' },
+      { key: 'status', label: 'Status' },
+      { key: 'total_paisa', label: 'Total (\u09F3)', money: true },
+      { key: 'paid_paisa', label: 'Paid (\u09F3)', money: true },
+      { key: 'advance_paisa', label: 'Advance (\u09F3)', money: true },
+      { key: 'delivery_charge_paisa', label: 'Delivery Charge (\u09F3)', money: true },
+      { key: 'tracking_id', label: 'Courier Tracking ID' },
+      { key: 'internal_tracking_id', label: 'Internal Tracking ID' },
+    ], rows);
   }
 
   // ---------- purchases ----------
@@ -1520,18 +1737,31 @@ export class ZorvianService {
     const total = rows.reduce((s, r) => s + Number(r.amount_paisa), 0);
     return { rows: pubAll(rows), totalPaisa: total };
   }
+  /** DA-042: a category id must belong to the entry's own kind — an
+   *  expense category can never categorise income (and vice versa). */
+  private assertCategoryKind(table: 'expenses' | 'income', categoryId: string | null): void {
+    if (!categoryId) return;
+    const catTable = table === 'expenses' ? 'expense_categories' : 'income_categories';
+    if (!this.one(`SELECT id FROM ${catTable} WHERE id=? AND deleted_at IS NULL`, categoryId)) {
+      throw new ApiError(table === 'income'
+        ? 'Category is not an income category. Pick an income category.'
+        : 'Category is not an expense category. Pick an expense category.');
+    }
+  }
   private expenseIncomeCreate(table: 'expenses' | 'income', p: Params, user: Row): unknown {
     const data = (p.data ?? p) as Params;
     const amount = intField(data.amountPaisa, 'amountPaisa', 0, 1);
     const direction = table === 'expenses' ? 'out' : 'in';
+    const method = normalizePaymentMethod(optString(data.method) ?? 'cash') as PaymentMethodCode;
     return tx(this.db, () => {
+      this.assertCategoryKind(table, optString(data.categoryId));
       const entryId = id();
-      const accountId = optString(data.accountId) ?? this.defaultAccountId(optString(data.method) ?? 'cash');
+      const accountId = optString(data.accountId) ?? this.defaultAccountId(method);
       const date = optString(data.date) ?? today();
       this.run(`INSERT INTO ${table}(id,category_id,amount_paisa,account_id,method,date,note,user_id,created_at)
                 VALUES(?,?,?,?,?,?,?,?,?)`,
         entryId, optString(data.categoryId), amount, accountId,
-        optString(data.method) ?? 'cash', date, optString(data.note), user.id, nowIso());
+        method, date, optString(data.note), user.id, nowIso());
       this.postLedger(direction, amount, accountId, table === 'expenses' ? 'expense' : 'income',
         table, entryId, optString(data.note), date, user.id);
       return pub(this.one(`SELECT * FROM ${table} WHERE id=?`, entryId));
@@ -1551,9 +1781,16 @@ export class ZorvianService {
       const amount = data.amountPaisa !== undefined ? intField(data.amountPaisa, 'amountPaisa', 0, 1) : Number(existing.amount_paisa);
       const accountId = optString(data.accountId) ?? existing.account_id;
       const date = optString(data.date) ?? String(existing.date);
+      // Legacy/internal methods on system rows (courier_deduction etc.)
+      // survive an edit that does not touch the method; a supplied method
+      // must be canonical.
+      const method = data.method !== undefined
+        ? normalizePaymentMethod(optString(data.method) ?? 'cash') as PaymentMethodCode
+        : String(existing.method);
+      this.assertCategoryKind(table, optString(data.categoryId) ?? existing.category_id);
       this.run(`UPDATE ${table} SET category_id=?, amount_paisa=?, account_id=?, method=?, date=?, note=? WHERE id=?`,
         optString(data.categoryId) ?? existing.category_id, amount, accountId,
-        optString(data.method) ?? existing.method, date,
+        method, date,
         data.note !== undefined ? optString(data.note) : existing.note, entryId);
       this.postLedger(direction, amount, accountId, table === 'expenses' ? 'expense' : 'income',
         table, entryId, optString(data.note) ?? existing.note, date, user.id);
@@ -1584,8 +1821,14 @@ export class ZorvianService {
     if (p.courierId) { where.push('s.courier_id=?'); args.push(p.courierId); }
     if (p.status) { where.push('s.status=?'); args.push(p.status); }
     if (p.settlementStatus) { where.push('s.settlement_status=?'); args.push(p.settlementStatus); }
+    if (p.search) {
+      where.push(`(o.code LIKE ? OR s.tracking_id LIKE ? OR o.tracking_id LIKE ?
+        OR s.internal_tracking_id LIKE ? OR o.internal_tracking_id LIKE ?)`);
+      for (let i = 0; i < 5; i++) args.push(`%${String(p.search)}%`);
+    }
     const rows = this.all(
-      `SELECT s.*, o.code AS order_code, o.phone, c.name AS customer_name, cu.name AS courier_name,
+      `SELECT s.*, COALESCE(s.internal_tracking_id, o.internal_tracking_id) AS internal_tracking_id,
+              o.code AS order_code, o.phone, c.name AS customer_name, cu.name AS courier_name,
               (s.cod_amount_paisa - s.settled_amount_paisa) AS outstanding_paisa
        FROM shipments s JOIN orders o ON o.id=s.order_id
        LEFT JOIN customers c ON c.id=o.customer_id LEFT JOIN couriers cu ON cu.id=s.courier_id
@@ -1614,6 +1857,10 @@ export class ZorvianService {
     return tx(this.db, () => {
       const ship = this.one('SELECT * FROM shipments WHERE id=?', shipId);
       if (!ship) throw new ApiError('Shipment not found');
+      // Manual courier tracking ID supplements the internal ID (Track G):
+      // guarantee the mirror exists, and internal_tracking_id is
+      // deliberately not in the editable list below.
+      this.ensureInternalTrackingId(this.orderRow(String(ship.order_id)));
       const cols: Row = {};
       for (const k of ['trackingId', 'status', 'collectionStatus', 'notes']) {
         if (data[k] !== undefined) cols[camelToSnake(k)] = optString(data[k]);
@@ -1653,7 +1900,7 @@ export class ZorvianService {
       const difference = expected - amount; // >0 shortfall, <0 overpayment
       const settlementId = id();
       const date = optString(p.date) ?? today();
-      const method = optString(p.method) ?? 'cash';
+      const method = normalizePaymentMethod(optString(p.method) ?? 'cash') as PaymentMethodCode;
       const accountId = optString(p.accountId) ?? this.defaultAccountId(method);
       this.run(`INSERT INTO settlements(id,courier_id,amount_paisa,expected_paisa,difference_paisa,method,account_id,date,note,user_id,created_at)
                 VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
@@ -1923,7 +2170,7 @@ export class ZorvianService {
       Number((this.one(`SELECT COUNT(*) AS n FROM shipments WHERE status='delivered'
                          AND settlement_status!='settled' AND cod_amount_paisa>settled_amount_paisa`) as Row).n));
     push('failed_delivery', 'Returned parcels', byStatus.returned);
-    push('customer_due', 'Customers with outstanding due (see customer-due-reminders report)',
+    push('customer_due', 'Customers with outstanding due',
       Number((this.one(`SELECT COUNT(*) AS n FROM (
                           SELECT COALESCE(o.customer_id, o.phone) AS party
                           FROM orders o
@@ -2073,8 +2320,10 @@ export class ZorvianService {
                     GROUP BY s.courier_id`),
           ['parcels', 'cod_paisa', 'outstanding_paisa']);
       case 'courier-pending': case 'cod':
-        return mk(['order_code', 'courier_name', 'tracking_id', 'cod_amount_paisa', 'settled_amount_paisa', 'outstanding_paisa', 'settlement_status'],
-          this.all(`SELECT o.code AS order_code, cu.name AS courier_name, s.tracking_id, s.cod_amount_paisa,
+        return mk(['order_code', 'courier_name', 'tracking_id', 'internal_tracking_id', 'cod_amount_paisa', 'settled_amount_paisa', 'outstanding_paisa', 'settlement_status'],
+          this.all(`SELECT o.code AS order_code, cu.name AS courier_name, s.tracking_id,
+                    COALESCE(s.internal_tracking_id, o.internal_tracking_id) AS internal_tracking_id,
+                    s.cod_amount_paisa,
                     s.settled_amount_paisa, (s.cod_amount_paisa-s.settled_amount_paisa) AS outstanding_paisa,
                     s.settlement_status FROM shipments s JOIN orders o ON o.id=s.order_id
                     LEFT JOIN couriers cu ON cu.id=s.courier_id
@@ -2814,12 +3063,16 @@ export class ZorvianService {
     for (const sh of this.all(
       `SELECT s.*, cu.name AS courier_name FROM shipments s
        LEFT JOIN couriers cu ON cu.id=s.courier_id WHERE s.order_id=? ORDER BY s.created_at`, orderId)) {
+      const shipInternal = sh.internal_tracking_id ?? order.internal_tracking_id ?? null;
+      const trackingDetail = sh.tracking_id && shipInternal && sh.tracking_id !== shipInternal
+        ? `Tracking ${sh.tracking_id} · Internal ${shipInternal}`
+        : (sh.tracking_id ?? shipInternal) ? `Tracking ${sh.tracking_id ?? shipInternal}` : null;
       events.push({ at: String(sh.created_at), type: 'shipment',
         title: `Shipment created${sh.courier_name ? ` via ${sh.courier_name}` : ''}`,
-        detail: sh.tracking_id ? `Tracking ${sh.tracking_id}` : null,
+        detail: trackingDetail,
         amountPaisa: Number(sh.cod_amount_paisa) });
       if (sh.shipped_at) events.push({ at: String(sh.shipped_at), type: 'shipment',
-        title: 'Parcel shipped', detail: sh.tracking_id ? `Tracking ${sh.tracking_id}` : null });
+        title: 'Parcel shipped', detail: trackingDetail });
       if (sh.delivered_at) events.push({ at: String(sh.delivered_at), type: 'shipment',
         title: 'Parcel delivered', amountPaisa: Number(sh.cod_amount_paisa) });
       for (const si of this.all(
@@ -2846,6 +3099,8 @@ export class ZorvianService {
     }
     events.sort((a, b) => a.at.localeCompare(b.at));
     return { orderId, orderCode: order.code, status: order.status,
+      trackingId: order.tracking_id ?? null,
+      internalTrackingId: order.internal_tracking_id ?? null,
       totalPaisa: Number(order.total_paisa), paidPaisa: Number(order.paid_paisa),
       events };
   }
@@ -2863,52 +3118,89 @@ export class ZorvianService {
       if (to) { cond.push(`${col} <= ?`); args.push(to); }
       return { sql: cond.length ? `WHERE ${cond.join(' AND ')}` : '', args };
     };
-    const pack: Record<string, { columns: string[]; rows: Row[] }> = {
-      'products.csv': { columns: ['name', 'sku', 'barcode', 'category', 'supplier',
-          'purchase_price_paisa', 'selling_price_paisa', 'current_stock',
-          'reserved_stock', 'min_stock', 'status'],
+    const pack: Record<string, { columns: CsvColumn[]; rows: Row[] }> = {
+      'products.csv': { columns: [
+          { key: 'name', label: 'Product Name' }, { key: 'sku', label: 'SKU' },
+          { key: 'barcode', label: 'Barcode' }, { key: 'category', label: 'Category' },
+          { key: 'supplier', label: 'Supplier' },
+          { key: 'purchase_price_paisa', label: 'Purchase Price (\u09F3)', money: true },
+          { key: 'selling_price_paisa', label: 'Selling Price (\u09F3)', money: true },
+          { key: 'current_stock', label: 'Current Stock' },
+          { key: 'reserved_stock', label: 'Reserved Stock' },
+          { key: 'min_stock', label: 'Minimum Stock' },
+          { key: 'status', label: 'Status' }],
         rows: this.all(`SELECT pr.name, pr.sku, pr.barcode, c.name AS category,
             s.name AS supplier, pr.purchase_price_paisa, pr.selling_price_paisa,
             pr.current_stock, pr.reserved_stock, pr.min_stock, pr.status
           FROM products pr LEFT JOIN categories c ON c.id=pr.category_id
           LEFT JOIN suppliers s ON s.id=pr.supplier_id
           WHERE pr.deleted_at IS NULL ORDER BY pr.name`) },
-      'customers.csv': { columns: ['code', 'name', 'phone', 'alt_phone', 'address',
-          'category', 'orders', 'total_value_paisa', 'due_paisa'],
+      'customers.csv': { columns: [
+          { key: 'code', label: 'Customer Code' }, { key: 'name', label: 'Name' },
+          { key: 'phone', label: 'Phone' }, { key: 'alt_phone', label: 'Alt Phone' },
+          { key: 'address', label: 'Address' }, { key: 'category', label: 'Category' },
+          { key: 'orders', label: 'Orders' },
+          { key: 'total_value_paisa', label: 'Total Purchases (\u09F3)', money: true },
+          { key: 'due_paisa', label: 'Due (\u09F3)', money: true }],
         rows: this.all(`SELECT c.code, c.name, c.phone, c.alt_phone, c.address, c.category,
             COUNT(o.id) AS orders, COALESCE(SUM(o.total_paisa),0) AS total_value_paisa,
             COALESCE(SUM(CASE WHEN o.status NOT IN ('cancelled','returned')
               THEN ${ORDER_DUE_SQL} ELSE 0 END),0) AS due_paisa
           FROM customers c LEFT JOIN orders o ON o.customer_id=c.id AND o.deleted_at IS NULL
           WHERE c.deleted_at IS NULL GROUP BY c.id ORDER BY c.name`) },
-      'suppliers.csv': { columns: ['name', 'phone', 'company', 'address', 'purchases',
-          'total_paisa', 'paid_paisa', 'due_paisa'],
+      'suppliers.csv': { columns: [
+          { key: 'name', label: 'Name' }, { key: 'phone', label: 'Phone' },
+          { key: 'company', label: 'Company' }, { key: 'address', label: 'Address' },
+          { key: 'purchases', label: 'Purchases' },
+          { key: 'total_paisa', label: 'Total Purchases (\u09F3)', money: true },
+          { key: 'paid_paisa', label: 'Paid (\u09F3)', money: true },
+          { key: 'due_paisa', label: 'Due (\u09F3)', money: true }],
         rows: this.all(`SELECT s.name, s.phone, s.company, s.address,
             COUNT(pu.id) AS purchases, COALESCE(SUM(pu.total_paisa),0) AS total_paisa,
             COALESCE(SUM(pu.paid_paisa),0) AS paid_paisa,
             COALESCE(SUM(pu.total_paisa-pu.paid_paisa),0) AS due_paisa
           FROM suppliers s LEFT JOIN purchases pu ON pu.supplier_id=s.id
           WHERE s.deleted_at IS NULL GROUP BY s.id ORDER BY s.name`) },
-      'orders.csv': { columns: ['code', 'date', 'customer_name', 'phone', 'status',
-          'subtotal_paisa', 'discount_paisa', 'delivery_charge_paisa', 'total_paisa',
-          'advance_paisa', 'paid_paisa', 'due_paisa', 'courier_name', 'tracking_id'],
+      'orders.csv': { columns: [
+          { key: 'code', label: 'Order No' }, { key: 'date', label: 'Date' },
+          { key: 'customer_name', label: 'Customer' }, { key: 'phone', label: 'Phone' },
+          { key: 'status', label: 'Status' },
+          { key: 'subtotal_paisa', label: 'Subtotal (\u09F3)', money: true },
+          { key: 'discount_paisa', label: 'Discount (\u09F3)', money: true },
+          { key: 'delivery_charge_paisa', label: 'Delivery Charge (\u09F3)', money: true },
+          { key: 'total_paisa', label: 'Total (\u09F3)', money: true },
+          { key: 'advance_paisa', label: 'Advance (\u09F3)', money: true },
+          { key: 'paid_paisa', label: 'Paid (\u09F3)', money: true },
+          { key: 'due_paisa', label: 'Due (\u09F3)', money: true },
+          { key: 'courier_name', label: 'Courier' },
+          { key: 'tracking_id', label: 'Courier Tracking ID' },
+          { key: 'internal_tracking_id', label: 'Internal Tracking ID' }],
         rows: (() => { const d = dated('o.date');
           return this.all(`SELECT o.code, o.date, c.name AS customer_name, o.phone, o.status,
               o.subtotal_paisa, o.discount_paisa, o.delivery_charge_paisa, o.total_paisa,
               o.advance_paisa, o.paid_paisa, ${ORDER_DUE_SQL} AS due_paisa,
-              cu.name AS courier_name, o.tracking_id
+              cu.name AS courier_name, o.tracking_id, o.internal_tracking_id
             FROM orders o LEFT JOIN customers c ON c.id=o.customer_id
             LEFT JOIN couriers cu ON cu.id=o.courier_id
             ${d.sql ? d.sql + ' AND' : 'WHERE'} o.deleted_at IS NULL
             ORDER BY o.date, o.created_at`, ...d.args); })() },
-      'payments.csv': { columns: ['date', 'direction', 'party_type', 'order_code',
-          'amount_paisa', 'method', 'note'],
+      'payments.csv': { columns: [
+          { key: 'date', label: 'Date' }, { key: 'direction', label: 'Direction' },
+          { key: 'party_type', label: 'Party Type' },
+          { key: 'order_code', label: 'Order No' },
+          { key: 'amount_paisa', label: 'Amount (\u09F3)', money: true },
+          { key: 'method', label: 'Payment Method', method: true },
+          { key: 'note', label: 'Note' }],
         rows: (() => { const d = dated('pay.date');
           return this.all(`SELECT pay.date, pay.direction, pay.party_type,
               o.code AS order_code, pay.amount_paisa, pay.method, pay.note
             FROM payments pay LEFT JOIN orders o ON o.id=pay.order_id
             ${d.sql} ORDER BY pay.date, pay.created_at`, ...d.args); })() },
-      'expenses.csv': { columns: ['date', 'category_name', 'amount_paisa', 'method', 'note'],
+      'expenses.csv': { columns: [
+          { key: 'date', label: 'Date' }, { key: 'category_name', label: 'Category' },
+          { key: 'amount_paisa', label: 'Amount (\u09F3)', money: true },
+          { key: 'method', label: 'Payment Method', method: true },
+          { key: 'note', label: 'Note' }],
         rows: (() => { const d = dated('e.date');
           return this.all(`SELECT e.date, c.name AS category_name, e.amount_paisa,
               e.method, e.note FROM expenses e
@@ -2919,7 +3211,7 @@ export class ZorvianService {
     const files: Record<string, string> = {};
     const counts: Record<string, number> = {};
     for (const [fileName, { columns, rows }] of Object.entries(pack)) {
-      files[fileName] = toCsv(columns, rows);
+      files[fileName] = humanCsv(columns, rows);
       counts[fileName] = rows.length;
     }
     return { files, counts, generatedAt: nowIso() };
@@ -2927,11 +3219,25 @@ export class ZorvianService {
 
   // ---------- print & import ----------
   private async printRender(p: Params): Promise<unknown> {
-    const kind = String(p.kind ?? 'a4-invoice') as PrintKind;
+    const settings = this.settingsGet() as Row;
+    // DA-011: the Settings "default thermal width" is consumed here — a
+    // bare 'thermal' kind (or no kind with p.thermal) resolves to the
+    // configured 58/80mm. Explicit kinds always win.
+    let kind = String(p.kind ?? 'a4-invoice') as PrintKind;
+    if ((kind as string) === 'thermal') {
+      kind = Number(settings.thermalWidth) === 58 ? 'thermal58' : 'thermal80';
+    }
     if (!['thermal58', 'thermal80', 'a4-slip', 'a4-invoice', 'barcode-labels'].includes(kind)) {
       throw new ApiError(`Invalid print kind: ${kind}`);
     }
-    const settings = this.settingsGet() as Row;
+    // DA-048: print language — explicit p.lang from the renderer wins,
+    // then the persisted UI language setting, then English.
+    const lang = (p.lang === 'bn' || p.lang === 'en') ? p.lang
+      : settings.language === 'bn' ? 'bn' : 'en';
+    // DA-050: compact invoice is reachable per-request (print menu) as
+    // well as via the persisted invoiceTemplate setting.
+    const tpl = p.invoiceTemplate ?? p.template;
+    if (tpl === 'compact' || tpl === 'standard') settings.invoiceTemplate = tpl;
     if (kind === 'barcode-labels') {
       // { items: [{productId, qty}] } or { productIds: [...] } or { productId }
       const itemsIn: Params[] = Array.isArray(p.items) ? p.items
@@ -2948,10 +3254,14 @@ export class ZorvianService {
         return { name: String(prod.name), sku: prod.sku, barcode: prod.barcode,
           pricePaisa: Number(prod.selling_price_paisa), qty };
       });
-      const html = renderBarcodeLabelsHtml(labels, this.business(), settings);
+      const html = renderBarcodeLabelsHtml(labels, this.business(), settings, lang);
       return { html, kind, labelCount: totalLabels };
     }
     const order = this.orderRow(reqString(p.orderId ?? p.id, 'orderId'));
+    // Backfill-on-print (Track G): a legacy order that somehow has no
+    // internal tracking ID gets one now, so the slip always carries a
+    // Tracking ID. No-op for orders created since schema v4.
+    const internalTrackingId = this.ensureInternalTrackingId(order);
     const customer = order.customer_id
       ? this.one('SELECT * FROM customers WHERE id=?', order.customer_id) ?? null : null;
     const courier = order.courier_id
@@ -2964,11 +3274,19 @@ export class ZorvianService {
        FROM shipments WHERE order_id=? AND status='delivered'`, order.id) as Row).held);
     const collectable = Math.max(0,
       Number(order.total_paisa) - Number(order.paid_paisa) - courierHeld);
+    // Print contract (with Track F): the order object carries BOTH
+    // tracking_id (courier's, may be null) and internal_tracking_id
+    // (always present). The slip shows Tracking ID = courier if present
+    // else internal, both labelled when both exist and differ, and the
+    // barcode encodes the displayed Tracking ID.
     const printOrder = { ...order,
+      tracking_id: order.tracking_id ?? null,
+      internal_tracking_id: internalTrackingId,
       paid_paisa: Math.max(Number(order.paid_paisa), Number(order.total_paisa) - collectable) };
     const html = await renderPrintHtml(kind, printOrder, this.orderItems(String(order.id)),
-      this.business(), settings, customer, courier);
-    return { html, kind, orderCode: order.code };
+      this.business(), settings, customer, courier, lang);
+    return { html, kind, orderCode: order.code,
+      trackingId: printOrder.tracking_id, internalTrackingId };
   }
   private importCsv(p: Params, user: Row): unknown {
     const entity = reqString(p.entity, 'entity');
@@ -3001,14 +3319,26 @@ export class ZorvianService {
         const data: Params = {};
         for (const [k, v] of Object.entries(raw)) {
           if (v === '') continue;
-          const camel = k.trim().replace(/[\s-]+(.)/g, (_, c: string) => c.toUpperCase())
-            .replace(/_([a-z])/g, (_, c: string) => c.toUpperCase());
-          data[camel] = v;
+          // DA-007: accept human headers as exported ('Purchase Price (\u09F3)',
+          // 'Product Name', 'Current Stock') alongside the legacy camelCase /
+          // snake_case schema names. Currency markers are stripped; price
+          // columns are taka (converted below), never paisa, unless the
+          // header explicitly says Paisa.
+          const clean = k.trim().replace(/\((?:\u09F3|BDT|taka|Tk\.?)\)/gi, '').trim();
+          const camel = clean.replace(/[\s-]+(.)/g, (_, c: string) => c.toUpperCase())
+            .replace(/_([a-z])/g, (_, c: string) => c.toUpperCase())
+            .replace(/^[A-Z]/, (c: string) => c.toLowerCase());
+          const aliases: Record<string, string> = {
+            productName: 'name', customerCode: 'code', altPhone: 'altPhone',
+            minimumStock: 'minStock', stock: 'currentStock',
+          };
+          data[aliases[camel] ?? camel] = v;
         }
         // Taka-denominated price columns are converted to paisa.
         for (const field of ['purchasePrice', 'sellingPrice', 'wholesalePrice', 'retailPrice']) {
           if (data[field] !== undefined && data[field + 'Paisa'] === undefined) {
-            data[field + 'Paisa'] = Math.round(Number(String(data[field]).replace(/,/g, '')) * 100);
+            data[field + 'Paisa'] = Math.round(
+              Number(String(data[field]).replace(/[,\u09F3]/g, '').trim()) * 100);
             delete data[field];
           }
         }

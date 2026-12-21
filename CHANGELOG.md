@@ -7,6 +7,42 @@ Releases are extracted from this file (see docs/RELEASE.md).
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-21
+
+Design-perfection pass. **Pre-release: owner acceptance testing, not yet
+for sale.**
+
+### Fixed
+- Golden-rule layout audit (58 defects, docs/DESIGN_AUDIT.md): equal-height
+  cards, no empty voids, internal-scroll lists/tables with styled
+  scrollbars, uniform spacing/controls/badges, distinct status colours,
+  responsive 1920/1366/1280/1024, dark-theme and Bengali typography fixes.
+- Order codes (ORD-xxxxx) shown everywhere instead of raw UUIDs
+  (dashboard, orders, search, payments, purchases, couriers, reports).
+- Picker, modal, palette, global-search and settings defects; dead
+  settings controls (date/time format, decimals, print) now wired.
+- Money formatting unified (sign before ৳, decimal policy); KPI
+  percentages can no longer exceed 100%; pluralisation and
+  Licence/British spelling unified.
+
+### Added
+- **Hind Siliguri** Bengali font bundled offline (main app, Licence
+  Generator, embedded in print); natural Bangladeshi business Bengali
+  rewrite of the full UI.
+- **Tracking ID on every courier slip**: large bold plain-text tracking
+  ID (primary) + barcode beneath on thermal 58/80mm and A4 slip;
+  auto-generated internal ID (ZRV-00062-7) when no courier ID yet,
+  stored, searchable, shown in order detail/shipments.
+- Print perfection: exact paper geometry/margins (58mm→48mm content,
+  80mm→72mm, A4 12mm), business logo or brand mark on every kind,
+  barcode/QR quiet zones, multi-page invoice header repeat, localised
+  EN/BN print labels.
+- Payment methods expanded: Cash, Bank, bKash, Nagad, Rocket, **Upay,
+  Card, Other MFS** across accounts, payments, orders, purchases,
+  expenses, settlements, reports and demo data.
+- In-app brand mark now identical to the EXE/taskbar icon
+  (split-ribbon gold Z); demo indicators deduplicated.
+
 ## [0.2.0] - 2026-12-21
 
 Ultimate upgrade. **Pre-release: owner acceptance testing, not yet for sale.**

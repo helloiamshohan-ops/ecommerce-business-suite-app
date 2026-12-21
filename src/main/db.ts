@@ -6,7 +6,46 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 export type Db = DatabaseSync;
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
+
+// ---------------------------------------------------------------------------
+// Internal tracking IDs (Track G)
+// ---------------------------------------------------------------------------
+// Every order carries an internal tracking ID from creation, so a courier
+// slip ALWAYS has a Tracking ID to print/barcode even before (or without) a
+// courier-issued tracking_id. The courier ID, when it arrives, supplements
+// the internal ID; it never replaces it.
+//
+// Format (Code 39-safe charset A-Z 0-9 -):
+//   standard order code  ORD-00062  ->  ZRV-00062-7
+//   i.e. ZRV-<order numeric part, preserved verbatim>-<check digit>.
+// Check digit: sum of the Code 39 character values of the payload
+// ("ZRV-00062"; 0-9 face value, A-Z = 10-35, '-' = 36) modulo 10.
+//   Z=35 R=27 V=31 -=36 0+0+0+6+2=8  ->  137 mod 10 = 7.  ✓ example above
+// It catches a mistyped digit when staff key an ID by hand; search itself
+// is a plain substring match and does not require the check digit.
+//
+// Uniqueness: the mapping is injective over order codes (orders.code is
+// UNIQUE, and a unique index backs internal_tracking_id), so distinct
+// orders can never share an internal ID:
+// - exact `ORD-<digits>` codes keep their digits verbatim (ORD-62 and
+//   ORD-00062 stay distinct);
+// - any other (legacy/imported) code is hex-encoded UTF-8 behind an `H`
+//   marker: ZRV-H<HEX>-<check>. Hex is injective, and the H keeps it
+//   disjoint from the all-digits standard form.
+export function internalTrackingIdForOrderCode(code: string): string {
+  const standard = /^ORD-(\d+)$/.exec(code);
+  const payload = standard
+    ? `ZRV-${standard[1]}`
+    : `ZRV-H${Buffer.from(code, 'utf8').toString('hex').toUpperCase()}`;
+  let sum = 0;
+  for (const ch of payload) {
+    if (ch >= '0' && ch <= '9') sum += ch.charCodeAt(0) - 48;
+    else if (ch >= 'A' && ch <= 'Z') sum += ch.charCodeAt(0) - 55; // A=10 … Z=35
+    else sum += 36; // '-'
+  }
+  return `${payload}-${sum % 10}`;
+}
 
 const MIGRATION_1 = `
 CREATE TABLE businesses (
@@ -214,7 +253,51 @@ CREATE TABLE login_attempts (
 // signed-in users stay signed in across the upgrade. No DDL change.
 const MIGRATION_3 = `SELECT 1;`;
 
-const MIGRATIONS: Record<number, string> = { 1: MIGRATION_1, 2: MIGRATION_2, 3: MIGRATION_3 };
+// Internal tracking IDs (Track G): orders.internal_tracking_id (unique) and
+// shipments.internal_tracking_id (mirror of the order's). DDL + backfill run
+// in JS inside migrate() — the backfill needs
+// internalTrackingIdForOrderCode(), and the unique index must be created
+// only after existing orders are backfilled. Column adds are conditional
+// so re-running against a database that already has the columns (e.g. a
+// restored newer backup whose user_version was rewound) is a no-op rather
+// than a duplicate-column failure.
+const MIGRATION_4 = `SELECT 1;`;
+
+const MIGRATIONS: Record<number, string> = {
+  1: MIGRATION_1, 2: MIGRATION_2, 3: MIGRATION_3, 4: MIGRATION_4,
+};
+
+function hasColumn(db: Db, table: string, column: string): boolean {
+  const rows = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+  return rows.some((r) => r.name === column);
+}
+
+/** Migration 4 body (inside migrate()'s transaction): add the columns,
+ *  backfill every existing order deterministically from its code, mirror
+ *  onto its shipments, then add the indexes. */
+function migrateInternalTrackingIds(db: Db): void {
+  if (!hasColumn(db, 'orders', 'internal_tracking_id')) {
+    db.exec('ALTER TABLE orders ADD COLUMN internal_tracking_id TEXT');
+  }
+  if (!hasColumn(db, 'shipments', 'internal_tracking_id')) {
+    db.exec('ALTER TABLE shipments ADD COLUMN internal_tracking_id TEXT');
+  }
+  const missing = db.prepare(
+    `SELECT id, code FROM orders
+     WHERE internal_tracking_id IS NULL OR internal_tracking_id = ''`).all() as
+    { id: string; code: string }[];
+  const upd = db.prepare('UPDATE orders SET internal_tracking_id = ? WHERE id = ?');
+  for (const o of missing) upd.run(internalTrackingIdForOrderCode(String(o.code)), o.id);
+  // Shipments mirror their order's internal ID (one internal ID per order,
+  // shared by every shipment of that order).
+  db.exec(`UPDATE shipments SET internal_tracking_id =
+             (SELECT o.internal_tracking_id FROM orders o WHERE o.id = shipments.order_id)
+           WHERE internal_tracking_id IS NULL OR internal_tracking_id = ''`);
+  db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_internal_tracking
+           ON orders(internal_tracking_id)`);
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_shipments_internal_tracking
+           ON shipments(internal_tracking_id)`);
+}
 
 export function openDatabase(dbPath: string): Db {
   if (dbPath !== ':memory:') fs.mkdirSync(path.dirname(dbPath), { recursive: true });
@@ -236,6 +319,7 @@ export function migrate(db: Db): void {
     db.exec('BEGIN');
     try {
       db.exec(sql);
+      if (next === 4) migrateInternalTrackingIds(db);
       if (next === 3) {
         // Hash existing plaintext session tokens in place (M9). Tokens are
         // 64-char hex; their SHA-256 is also 64-char hex, and user_version

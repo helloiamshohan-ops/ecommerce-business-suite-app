@@ -1,34 +1,57 @@
 /*
- * Bengali typography (Track E1). Imported by i18n/index.tsx, so no
- * styles.css edit is needed — the conversion pass only has to mount
- * <LanguageProvider> (which imports this file).
+ * Bengali typography (v0.2.1, Track C). Imported by i18n/index.tsx.
  *
- * Offline system fonts only: "Nirmala UI" ships with Windows 10/11 and
- * covers Bengali; "Hind Siliguri" is used if the user installed it;
- * "Segoe UI" keeps Latin text in the app's normal face. Bengali needs a
- * taller line-height than Latin or conjuncts/matras clip.
+ * "Hind Siliguri" (OFL-1.1) is bundled offline via @fontsource
+ * (weights 400/500/600/700, Bengali + Latin subsets) and imported in
+ * src/renderer/main.tsx — Vite emits the woff2 files into dist/assets,
+ * so Bengali renders identically on every Windows PC, installed fonts
+ * or not, with no CDN/network. "Nirmala UI" (ships with Windows) and
+ * "Noto Sans Bengali" remain as fallbacks only.
+ *
+ * BN mode: Hind Siliguri first for everything (it has a matching Latin
+ * face, so COD/bKash/SKU/digits sit naturally inside Bengali text).
+ * EN mode: Segoe first so Latin keeps the app's normal face, Hind
+ * Siliguri second so Bengali glyphs (customer names, addresses,
+ * product names typed in Bengali) fall through Segoe — which has no
+ * Bengali coverage — straight to Hind Siliguri instead of a generic
+ * system fallback.
+ *
+ * Specificity note: styles.css loads after this file and sets a plain
+ * `body { font-family: var(--font) }`, which would override a plain
+ * `body` rule here. `body.lang-en` / `body.lang-bn` (classes set by
+ * LanguageProvider) outrank it in both modes.
+ *
+ * Bengali needs a taller line-height than Latin or conjuncts/matras
+ * clip, including in headings (styles.css uses 1.15–1.3 there).
  */
-body {
-  font-family: "Segoe UI Variable Text", "Segoe UI", "Nirmala UI",
-    "Hind Siliguri", "Noto Sans Bengali", system-ui, -apple-system, Roboto, "Helvetica Neue",
-    Arial, sans-serif;
+body.lang-en {
+  font-family: "Segoe UI Variable Text", "Segoe UI", "Hind Siliguri",
+    "Nirmala UI", "Noto Sans Bengali", system-ui, -apple-system, Roboto,
+    "Helvetica Neue", Arial, sans-serif;
 }
 body.lang-bn {
-  font-family: "Nirmala UI", "Hind Siliguri", "Noto Sans Bengali", "Segoe UI Variable Text",
-    "Segoe UI", system-ui, sans-serif;
+  font-family: "Hind Siliguri", "Segoe UI Variable Text", "Segoe UI",
+    "Nirmala UI", "Noto Sans Bengali", system-ui, sans-serif;
   line-height: 1.65;
+  overflow-wrap: break-word;
+}
+body.lang-bn h1,
+body.lang-bn h2,
+body.lang-bn h3 {
+  line-height: 1.4;
 }
 body.lang-bn input,
 body.lang-bn textarea,
 body.lang-bn select,
 body.lang-bn button {
   font-family: inherit;
-  line-height: 1.5;
+  line-height: 1.55;
 }
 /* Bengali user content (names/addresses) inside an English UI still gets
-   the Bengali-capable stack + breathing room. */
+   Hind Siliguri + breathing room. */
 :lang(bn) {
-  font-family: "Nirmala UI", "Hind Siliguri", "Noto Sans Bengali", "Segoe UI", sans-serif;
+  font-family: "Hind Siliguri", "Nirmala UI", "Noto Sans Bengali",
+    "Segoe UI", sans-serif;
   line-height: 1.6;
 }
 /* Letter-spacing breaks Bengali conjunct shaping; uppercase is meaningless
@@ -36,6 +59,24 @@ body.lang-bn button {
 body.lang-bn *:not(code):not(.mono) {
   letter-spacing: normal;
   text-transform: none;
+}
+/* Truncation relief: Bengali labels run longer than their English
+   counterparts, and styles.css ellipsises / no-wraps several label
+   slots (sidebar nav, KPI captions, table headers, badges/chips).
+   In BN mode let those wrap to a second line instead of clipping
+   mid-word; numbers/money (.money, .num, .nowrap) keep nowrap. */
+body.lang-bn .nav .lbl,
+body.lang-bn .kpi .lbl {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  line-height: 1.35;
+}
+body.lang-bn th,
+body.lang-bn .badge,
+body.lang-bn .chip {
+  white-space: normal;
+  line-height: 1.4;
 }
 
 /* Language switcher (topbar / auth / settings) */
@@ -56,3 +97,38 @@ body.lang-bn *:not(code):not(.mono) {
 .lang-switcher button:focus-visible { outline: 2px solid var(--gold-500, #c9a227); outline-offset: 1px; }
 .auth-lang { display: flex; justify-content: flex-end; margin-bottom: 14px; }
 @media (max-width: 1180px) { .topbar .lang-switcher button { padding: 4px 7px; } }
+
+/* DA-057: the Latin brand lockup keeps its uppercase/letterspaced sub
+   ("COMMERCE SUITE") in BN mode — it is a logo, not Bengali text, and
+   the blanket reset above made it lose its shape vs EN. */
+body.lang-bn .brand span {
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+}
+/* DA-057: fixed-height pills crowd Bengali conjuncts/matras — let them
+   grow with the text instead of clipping it. */
+body.lang-bn .badge,
+body.lang-bn .chip,
+body.lang-bn .tabs button,
+body.lang-bn kbd,
+body.lang-bn .kbd {
+  height: auto;
+  min-height: 24px;
+  padding-block: 3px;
+  line-height: 1.5;
+}
+/* DA-057: keep the dashboard eyebrow date together (no orphaned year)
+   by balancing the wrap instead of breaking after the month. */
+body.lang-bn .page-eyebrow {
+  text-wrap: balance;
+}
+/* DA-057: compact language switcher at narrow widths so it stops
+   squeezing the topbar search (full "English / বাংলা" labels remain,
+   just tighter). */
+@media (max-width: 1280px) {
+  .topbar .lang-switcher { padding: 2px; }
+  .topbar .lang-switcher button { padding: 3px 6px; font-size: 11.5px; }
+}
+@media (max-width: 1024px) {
+  .topbar .lang-switcher button { padding: 3px 5px; font-size: 11px; }
+}

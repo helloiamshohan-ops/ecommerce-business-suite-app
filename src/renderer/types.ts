@@ -43,7 +43,7 @@ export const ORDER_STATUSES = [
   'in_transit', 'delivered', 'cancelled', 'returned',
 ] as const;
 
-export const PAYMENT_METHODS = ['Cash', 'Bank Transfer', 'bKash', 'Nagad', 'Rocket', 'Other Mobile Banking', 'Other'];
+export const PAYMENT_METHODS = ['cash', 'bank', 'card', 'bkash', 'nagad', 'rocket', 'upay', 'other_mfs'] as const;
 
 export const PERMISSION_MODULES = [
   'dashboard', 'orders', 'products', 'inventory', 'customers', 'suppliers',

@@ -44,11 +44,12 @@
   --shadow-pop: 0 2px 6px rgba(4, 36, 28, 0.18), 0 14px 34px -16px rgba(4, 36, 28, 0.45);
   --focus-ring: 0 0 0 3px rgba(232, 179, 60, 0.45);
 
-  /* Bengali-capable offline stack (Track E1): Nirmala UI ships with
-     Windows; Hind Siliguri used if installed. */
-  font-family: "Segoe UI Variable Text", "Segoe UI", "Nirmala UI",
-    "Hind Siliguri", system-ui, -apple-system, "Helvetica Neue", Arial,
-    sans-serif;
+  /* EN mode: Segoe first for Latin, bundled Hind Siliguri (OFL-1.1,
+     @fontsource, imported in main.tsx) second so Bengali glyphs use it
+     even in English UI; Nirmala UI is fallback only. No CDN. */
+  font-family: "Segoe UI Variable Text", "Segoe UI", "Hind Siliguri",
+    "Nirmala UI", "Noto Sans Bengali", system-ui, -apple-system,
+    "Helvetica Neue", Arial, sans-serif;
   font-size: 15px;
   color: var(--ink);
 }
@@ -1894,8 +1895,9 @@ td.actions {
 
 /* --- i18n (Track E1): Bengali typography + language switcher --- */
 body.lang-bn {
-  font-family: "Nirmala UI", "Hind Siliguri", "Segoe UI Variable Text",
-    "Segoe UI", system-ui, sans-serif;
+  /* BN mode: bundled Hind Siliguri first (Latin + Bengali + digits). */
+  font-family: "Hind Siliguri", "Segoe UI Variable Text", "Segoe UI",
+    "Nirmala UI", "Noto Sans Bengali", system-ui, sans-serif;
   line-height: 1.65;
 }
 body.lang-bn input,
@@ -1916,3 +1918,246 @@ body.lang-bn button { font-family: inherit; line-height: 1.5; }
 body.lang-bn .brand-sub,
 body.lang-bn .vendor-chip,
 body.lang-bn .eyebrow { letter-spacing: normal; text-transform: none; }
+
+/* ------------------------------------------------------------------ */
+/* DA-051/052/053: help-card, required mark, scrollbars, BN reset,    */
+/* sidebar fit, dark theme                                             */
+/* ------------------------------------------------------------------ */
+
+.help-card {
+  background: linear-gradient(180deg, var(--surface-soft), var(--surface) 55%);
+}
+
+.required-mark {
+  color: var(--gold-700);
+  font-weight: 800;
+}
+
+/* Thin themed scrollbars (sidebar/content/table/textareas) */
+.sidebar,
+.content,
+.table-wrap,
+textarea {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(11, 107, 79, 0.45) transparent;
+}
+.sidebar {
+  scrollbar-color: rgba(246, 211, 101, 0.4) transparent;
+}
+.sidebar::-webkit-scrollbar,
+.content::-webkit-scrollbar,
+.table-wrap::-webkit-scrollbar,
+textarea::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+.sidebar::-webkit-scrollbar-thumb,
+.content::-webkit-scrollbar-thumb,
+.table-wrap::-webkit-scrollbar-thumb,
+textarea::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: rgba(11, 107, 79, 0.4);
+}
+.sidebar::-webkit-scrollbar-thumb {
+  background: rgba(246, 211, 101, 0.35);
+}
+.sidebar::-webkit-scrollbar-track,
+.content::-webkit-scrollbar-track,
+.table-wrap::-webkit-scrollbar-track,
+textarea::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* DA-053: sidebar bottom card must fit at 1080px height — compact the
+   sidebar rhythm on shorter windows instead of pushing the foot card
+   below the fold. */
+.sidebar-foot {
+  flex: none;
+}
+@media (max-height: 1100px) {
+  .sidebar {
+    padding-top: 18px;
+    padding-bottom: 16px;
+  }
+  .vendor-chip {
+    margin: 12px 6px 12px;
+  }
+  .lang-switch {
+    margin-bottom: 12px;
+  }
+  .nav {
+    padding: 9px 12px;
+  }
+  .sidebar-panel {
+    margin-top: 16px;
+    padding: 12px 14px;
+  }
+  .sidebar-steps {
+    margin-top: 9px;
+    padding-top: 9px;
+  }
+  .sidebar-foot {
+    padding-top: 14px;
+  }
+  .sidebar-foot p {
+    margin-top: 10px;
+  }
+}
+@media (max-height: 820px) {
+  .sidebar-panel .sidebar-steps:last-child {
+    display: none;
+  }
+  .nav-sub {
+    display: none;
+  }
+}
+
+/* DA-052: full BN typography reset — letter-spacing/uppercase break
+   Bengali conjunct shaping on every label style, not just three. */
+body.lang-bn .brand-sub,
+body.lang-bn .vendor-chip,
+body.lang-bn .eyebrow,
+body.lang-bn .required,
+body.lang-bn .optional,
+body.lang-bn .meta dt,
+body.lang-bn .key-block-head,
+body.lang-bn thead th,
+body.lang-bn .summary-list dt,
+body.lang-bn .stat-label,
+body.lang-bn .sidebar-panel-title {
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+/* DA-051: dark theme (follows the OS appearance; emerald/gold identity
+   kept, sidebar already deep emerald in both themes). */
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --bg: #0a1712;
+    --surface: #12241b;
+    --surface-soft: #162b20;
+    --ink: #e8f1ea;
+    --ink-soft: #c3d4c8;
+    --muted: #93aa9b;
+    --border: #24402f;
+    --border-strong: #33543f;
+    --field-bg: #0e2016;
+    --ok: #4ade80;
+    --ok-bg: #123324;
+    --ok-border: #1f5138;
+    --warn: #f6d365;
+    --warn-bg: #38300f;
+    --warn-border: #6b5a1e;
+    --danger: #f97066;
+    --danger-bg: #3a1712;
+    --danger-border: #6e2a20;
+    --gold-700: #e8b33c;
+    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px -18px rgba(0, 0, 0, 0.8);
+  }
+  body {
+    background: var(--bg);
+  }
+  .content {
+    background:
+      radial-gradient(900px 340px at 70% -120px, rgba(232, 179, 60, 0.07), transparent 65%),
+      var(--bg);
+  }
+  .page-head h1,
+  .card h2,
+  td strong,
+  .stat-value,
+  .recent-text strong {
+    color: #f2f7f3;
+  }
+  .card.highlight-card {
+    background: linear-gradient(180deg, #173325, var(--surface) 55%);
+  }
+  .issue-card,
+  .summary-card {
+    background: linear-gradient(180deg, #2b2712, var(--surface) 60%);
+    border-color: #57501f;
+  }
+  .help-card {
+    background: linear-gradient(180deg, var(--surface-soft), var(--surface) 55%);
+  }
+  input:focus,
+  select:focus,
+  textarea:focus {
+    background: #122a1d;
+  }
+  input::placeholder,
+  textarea::placeholder {
+    color: #6d8577;
+  }
+  code {
+    color: var(--gold-300);
+  }
+  .btn {
+    color: #eef5f0;
+  }
+  .btn.btn-danger:hover:not(:disabled) {
+    background: #4a1d15;
+  }
+  .alert.error,
+  .danger-head h3,
+  .checkbox.danger-check {
+    color: #fda29b;
+  }
+  .alert.success {
+    color: #d3f8df;
+  }
+  .alert.warn {
+    color: #f6d365;
+  }
+  .alert-link {
+    color: var(--gold-300);
+  }
+  .pill-ok {
+    color: #7ee2a8;
+  }
+  .pill-gold {
+    background: #38300f;
+    color: var(--gold-300);
+  }
+  .danger-zone {
+    background: linear-gradient(180deg, #2c130e, var(--surface) 55%);
+  }
+  tbody tr:hover {
+    background: #18301f;
+  }
+  .strength .bar {
+    background: #24402f;
+  }
+  .stepper li span {
+    background: #24402f;
+  }
+  .stepper li.current {
+    background: #38300f;
+    color: #f2f7f3;
+  }
+  .stepper li.done {
+    color: #7ee2a8;
+  }
+  .readiness li.done {
+    color: #7ee2a8;
+  }
+  .readiness li.done svg,
+  .step-head-text h2 svg,
+  .rail-head > svg,
+  .rail-link {
+    color: #4ade80;
+  }
+  .segment.active svg {
+    color: #4ade80;
+  }
+  .segment:hover {
+    border-color: var(--gold-500);
+  }
+  .icon-btn:hover:not(:disabled) {
+    color: #7ee2a8;
+  }
+  .password-toggle:hover {
+    color: #7ee2a8;
+  }
+}

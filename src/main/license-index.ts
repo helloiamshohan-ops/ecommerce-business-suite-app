@@ -338,7 +338,7 @@ function createWindow(): void {
     minHeight: 600,
     title: APP_NAME,
     autoHideMenuBar: true,
-    backgroundColor: '#0b1220',
+    backgroundColor: '#04241c', // emerald-950: no navy flash (DA-051)
     webPreferences: {
       preload: path.join(__dirname, 'license-preload.js'),
       contextIsolation: true,

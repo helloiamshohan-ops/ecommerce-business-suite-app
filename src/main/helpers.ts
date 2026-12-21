@@ -120,7 +120,8 @@ export function escapeHtml(s: unknown): string {
 // downloadText() in src/renderer/utils.ts also prepends a BOM — it must
 // become conditional (skip when text already starts with \uFEFF) or files
 // saved from orders/reports export will carry a double BOM.
-export function toCsv(columns: string[], rows: Record<string, unknown>[]): string {
+export function toCsv(columns: string[], rows: Record<string, unknown>[],
+  headers?: string[]): string {
   const esc = (v: unknown): string => {
     let s = v === null || v === undefined ? '' : String(v);
     // CSV formula injection (SECURITY_REVIEW M7): a *string* cell starting
@@ -132,7 +133,8 @@ export function toCsv(columns: string[], rows: Record<string, unknown>[]): strin
     }
     return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
   };
-  return '\uFEFF' + [columns.map((c) => esc(c)).join(','), ...rows.map((r) => columns.map((c) => esc(r[c])).join(','))].join('\r\n') + '\r\n';
+  const head = (headers ?? columns).map((c) => esc(c)).join(',');
+  return '\uFEFF' + [head, ...rows.map((r) => columns.map((c) => esc(r[c])).join(','))].join('\r\n') + '\r\n';
 }
 export function parseCsv(text: string): Record<string, string>[] {
   const rows: string[][] = [];

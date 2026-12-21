@@ -30,28 +30,41 @@ import {
 } from 'react';
 import {
   isLang, translate, LANG_STORAGE_KEY,
-  type Lang, type TranslationKey,
+  getFormatSettings, subscribeFormatSettings,
+  type FormatSettings, type Lang, type TranslationKey,
 } from './translate';
+import { refreshFormatSettings } from '../utils';
 import './i18n.css';
 
 export type { Lang, TranslationKey };
+export type { CoreNotification } from './translate';
 export {
-  translate, formatDateBn, formatDateLang, formatDateTimeLang, orderStatusLabel,
+  translate, plural, pluralCategory, formatDateBn, formatDateLang,
+  formatDateTimeLang, formatTimeLang, formatDatePattern,
+  formatPrintDate, formatPrintDateTime, dateInputLang, dateInputProps,
+  orderStatusLabel,
   statusLabel, paymentMethodLabel, moduleLabel, permActionLabel, enumLabel,
-  columnLabel, pnlItemLabel,
+  columnLabel, pnlItemLabel, notificationLabel,
   toBengaliDigits, normalizeDigits,
+  getFormatSettings, setFormatSettings, subscribeFormatSettings,
+  DEFAULT_FORMAT_SETTINGS,
 } from './translate';
+export type { FormatSettings } from './translate';
 
 export interface I18n {
   lang: Lang;
   setLang: (lang: Lang) => void;
   t: (key: TranslationKey, vars?: Record<string, string | number>) => string;
+  /** Regional date/time/decimal settings; changes re-render consumers
+   *  so fmtMoney/fmtDate output follows Settings immediately (DA-011). */
+  format: FormatSettings;
 }
 
 const Ctx = createContext<I18n>({
   lang: 'en',
   setLang: () => {},
   t: (key, vars) => translate('en', key, vars),
+  format: getFormatSettings(),
 });
 
 function readStoredLang(): Lang {
@@ -77,11 +90,19 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
     document.body.classList.toggle('lang-en', lang === 'en');
   }, [lang]);
 
+  // Re-render the tree when Regional format settings change, and pull
+  // them from settings.get on mount (utils throttles/backoffs; a no-op
+  // before sign-in, retried by the first formatter call after login).
+  const [format, setFormat] = useState<FormatSettings>(getFormatSettings);
+  useEffect(() => subscribeFormatSettings(() => setFormat(getFormatSettings())), []);
+  useEffect(() => { refreshFormatSettings(); }, []);
+
   const value = useMemo<I18n>(() => ({
     lang,
     setLang,
     t: (key, vars) => translate(lang, key, vars),
-  }), [lang, setLang]);
+    format,
+  }), [lang, setLang, format]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

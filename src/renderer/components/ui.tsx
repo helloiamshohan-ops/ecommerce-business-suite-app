@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { AlertTriangle, CheckCircle2, ChevronRight, Inbox, Rows3, Search, X } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, ChevronRight, HelpCircle, Inbox, Rows3, Search, X } from 'lucide-react';
 import { isDemoError } from '../api';
 import { statusLabel, useI18n } from '../i18n';
 
@@ -38,8 +38,8 @@ export function UiProvider({ children }: { children: React.ReactNode }) {
             <span className="toast-ic">
               {toastItem.kind === 'error' ? <AlertTriangle size={16} /> : <CheckCircle2 size={16} />}
             </span>
-            <span className="toast-msg">{toastItem.msg}
-              {toastItem.action && <button className="toast-action" onClick={() => { toastItem.action!.onClick(); dismiss(toastItem.id); }}>{toastItem.action.label}</button>}
+            <span className="toast-msg"><span>{toastItem.msg}</span>
+              {toastItem.action && <span className="toast-action-row"><button className="toast-action" onClick={() => { toastItem.action!.onClick(); dismiss(toastItem.id); }}>{toastItem.action.label}</button></span>}
             </span>
             <button className="toast-close" onClick={() => dismiss(toastItem.id)} aria-label={t('common.dismiss')}>
               <X size={14} />
@@ -49,7 +49,8 @@ export function UiProvider({ children }: { children: React.ReactNode }) {
       </div>
       {req && (
         <Modal title={req.title} onClose={() => done(false)}
-          icon={<AlertTriangle size={19} />} iconTone={req.danger ? 'danger' : undefined}
+          icon={req.danger ? <AlertTriangle size={19} /> : <HelpCircle size={19} />}
+          iconTone={req.danger ? 'danger' : undefined}
           footer={<>
             <button className="btn" onClick={() => done(false)}>{t('common.cancel')}</button>
             <button className={`btn ${req.danger ? 'danger' : 'primary'}`} onClick={() => done(true)}>{req.okLabel || t('common.confirm')}</button>
@@ -157,10 +158,14 @@ export function ErrorBox({ msg, onRetry }: { msg: string; onRetry?: () => void }
 export function StatusBadge({ status }: { status: any }) {
   const { lang } = useI18n();
   const s = String(status ?? '').toLowerCase();
+  // DA-032: every workflow stage gets its own hue via data-status CSS in
+  // styles.css (.badge[data-status=...]); `kind` is only the fallback tone
+  // for statuses without a dedicated rule.
   const kind = ['delivered', 'paid', 'settled', 'active', 'collected', 'completed'].includes(s) ? 'ok'
     : ['cancelled', 'returned', 'failed', 'overdue', 'inactive'].includes(s) ? 'danger'
-    : ['pending', 'processing', 'shipped', 'in_transit', 'ready_to_ship', 'partial'].includes(s) ? 'warn' : 'info';
-  return <span className={`badge ${kind}`}><span className="pill-dot" />{s ? statusLabel(lang, s) : '—'}</span>;
+    : ['pending', 'partial', 'unpaid', 'unsettled'].includes(s) ? 'warn' : 'info';
+  return <span className={`badge ${kind}`} data-status={s || undefined}>
+    <span className="pill-dot" />{s ? statusLabel(lang, s) : '—'}</span>;
 }
 
 export function SearchInput({ value, onChange, placeholder, inputRef, kbdHint }: {
@@ -302,12 +307,55 @@ export function DensityToggle() {
   );
 }
 
-export function SkeletonRows({ rows = 6, label }: { rows?: number; label?: string }) {
+/**
+ * DA-054: table-shaped skeleton — header bar + rows of cell bars at real
+ * row height, so list pages don't jump when data lands. `cols` matches the
+ * page's column count when known.
+ */
+export function SkeletonRows({ rows = 6, cols = 5, label }: {
+  rows?: number; cols?: number; label?: string;
+}) {
+  const { t } = useI18n();
+  const widths = ['62%', '84%', '48%', '72%', '56%', '90%'];
+  return (
+    <div className="card skeleton-table" role="status"
+      aria-label={label ?? t('common.loading')} aria-busy="true">
+      <div className="skeleton-row skeleton-head" aria-hidden="true">
+        {Array.from({ length: cols }).map((_, i) => (
+          <span className="skeleton" key={i} style={{ width: widths[i % widths.length] }} />))}
+      </div>
+      {Array.from({ length: rows }).map((_, r) => (
+        <div className="skeleton-row" key={r} aria-hidden="true">
+          {Array.from({ length: cols }).map((_, i) => (
+            <span className="skeleton" key={i}
+              style={{ width: widths[(i + r) % widths.length] }} />))}
+        </div>))}
+    </div>
+  );
+}
+
+/** KPI-shaped skeleton: icon chip + value + label at real KPI height. */
+export function SkeletonKpis({ count = 4, label }: { count?: number; label?: string }) {
   const { t } = useI18n();
   return (
-    <div className="card" aria-label={label ?? t('common.loading')} aria-busy="true">
-      {Array.from({ length: rows }).map((_, i) => (
-        <div className="skeleton" key={i} style={{ height: 22, margin: '14px 0', width: `${92 - (i % 3) * 14}%` }} />))}
+    <div className="kpis" role="status" aria-label={label ?? t('common.loading')} aria-busy="true">
+      {Array.from({ length: count }).map((_, i) => (
+        <div className="kpi skeleton-kpi" key={i} aria-hidden="true">
+          <span className="skeleton skeleton-kpi-ic" />
+          <span className="skeleton skeleton-kpi-val" />
+          <span className="skeleton skeleton-kpi-lbl" />
+        </div>))}
+    </div>
+  );
+}
+
+/** Centred spinner + label for pages without a shaped skeleton yet. */
+export function LoadingState({ label }: { label?: string }) {
+  const { t } = useI18n();
+  return (
+    <div className="card loading-state" role="status" aria-busy="true">
+      <Spinner />
+      <div className="muted small">{label ?? t('common.loading')}</div>
     </div>
   );
 }

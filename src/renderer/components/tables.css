@@ -1,0 +1,139 @@
+/* Track B (v0.2.1): table/list density, internal scroll, truncation.
+   Imported by Orders.tsx, components/crud.tsx and components/picker.tsx.
+   NOTE: styles.css is imported after this file (main.tsx), so selectors
+   here use higher specificity than the global table rules they refine.
+   If Track A lands equivalent .scroll-area utilities in styles.css, the
+   coordinator can drop the duplicated rules below. */
+
+/* --- Internal scroll container: canonical definition lives in
+   styles.css section 17 (.table-wrap.scroll-area) — deduped, H1. --- */
+.table-wrap.scroll-area thead th {
+  position: sticky; top: 0; z-index: 3;
+}
+.table-wrap.scroll-area tfoot td {
+  position: sticky; bottom: 0; z-index: 3;
+}
+/* Footer strip (crud) sits below the scroll region, not inside it. */
+.table-wrap > .table-foot { border-radius: 0 0 var(--radius) var(--radius); }
+
+/* --- Generic truncation helpers --- */
+.cell-truncate {
+  display: block; max-width: 100%; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap;
+}
+.cell-code { font-weight: 750; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.cell-sub {
+  display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+/* --- Orders filter bar: compact, no sparse void --- */
+.filter-bar.orders-filter {
+  gap: 8px; padding: 10px 12px; margin-bottom: 12px; row-gap: 8px;
+}
+.filter-bar.orders-filter .search { flex: 0 1 300px; min-width: 200px; max-width: 320px; }
+.filter-bar.orders-filter .tabs {
+  /* DA-016: wrap to two rows instead of hiding tabs behind a scrollbar. */
+  flex: 1 1 420px; flex-wrap: wrap; overflow: visible; min-width: 0;
+  border-radius: 18px;
+}
+.filter-bar.orders-filter .tabs button { padding: 5px 11px; flex: none; }
+.filter-bar.orders-filter .chip { flex: none; white-space: nowrap; }
+.filter-bar.orders-filter .density-toggle { flex: none; }
+.filter-bar.bulk-bar { gap: 8px; padding: 8px 12px; margin-bottom: 12px; }
+.filter-bar.bulk-bar select { width: auto; }
+
+/* --- Orders table: balanced fixed columns, uniform compact rows --- */
+.table-wrap table.orders-table {
+  table-layout: fixed; width: 100%; min-width: 1060px;
+}
+.table-wrap table.orders-table thead th { padding: 10px 12px; }
+.table-wrap table.orders-table tbody td {
+  padding: 8px 12px; line-height: 1.35; vertical-align: middle;
+  overflow: hidden;
+}
+.table-wrap table.orders-table tfoot td { padding: 10px 12px; }
+[data-density="compact"] .table-wrap table.orders-table tbody td { padding: 5px 12px; }
+.orders-table .col-check { width: 38px; }
+.orders-table .col-order { width: 126px; }
+.orders-table .col-customer { width: 218px; }
+.orders-table .col-status { width: 142px; }
+.orders-table .col-courier { width: 152px; }
+.orders-table .col-money { width: 104px; }
+.orders-table .col-remaining { width: 112px; }
+.orders-table .col-actions { width: 258px; }
+.orders-table td .row { flex-wrap: nowrap; gap: 9px; min-width: 0; }
+.orders-table .avatar { flex: none; width: 32px; height: 32px; font-size: 11.5px; }
+[data-density="compact"] .orders-table .avatar { width: 27px; height: 27px; }
+.orders-table .cust-cell { min-width: 0; }
+.orders-table td select {
+  width: auto; min-width: 116px; max-width: 100%;
+  padding-top: 6px; padding-bottom: 6px; font-size: 13px;
+}
+.orders-actions {
+  display: flex; gap: 3px; align-items: center; justify-content: flex-end;
+  flex-wrap: nowrap;
+}
+.orders-actions .icon-btn { width: 32px; height: 32px; border-radius: 8px; }
+.orders-actions .btn.sm { padding: 5px 9px; white-space: nowrap; }
+/* Print menu opens upward on the last visible rows so the scroll
+   container does not clip it. */
+.orders-table .menu.menu-up { top: auto; bottom: calc(100% + 7px); }
+@media (max-width: 1420px) {
+  /* DA-015: Advance stays visible; horizontal scroll + sticky actions
+     column (styles.css section 17) keep money/actions reachable. */
+  .table-wrap table.orders-table td select { min-width: 104px; }
+}
+
+/* Order detail items: bounded scroll inside the modal */
+.table-wrap.scroll-area.detail-items { max-height: 300px; box-shadow: none; }
+.table-wrap table.detail-items-table { min-width: 0; }
+
+/* --- CRUD tables (all modules): compact uniform rows, capped widths --- */
+.table-wrap table.crud-table { min-width: 640px; }
+.table-wrap table.crud-table thead th { padding: 10px 12px; }
+.table-wrap table.crud-table tbody td {
+  padding: 8px 12px; line-height: 1.35; vertical-align: middle;
+  max-width: 340px; overflow-wrap: anywhere;
+}
+[data-density="compact"] .table-wrap table.crud-table tbody td { padding: 5px 12px; }
+.table-wrap table.crud-table tbody td.right { max-width: none; }
+.crud-table td .row { flex-wrap: nowrap; min-width: 0; }
+.crud-table td .row > div { min-width: 0; overflow: hidden; }
+.crud-table td .avatar { flex: none; }
+/* Sub-lines under a name (phone / SKU / address): one line, ellipsis. */
+.crud-table td .muted.small {
+  display: block; max-width: 300px; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap;
+}
+.crud-table .row-actions, .crud-table td.nowrap .icon-btn { flex: none; }
+.crud-table td.nowrap .icon-btn { width: 32px; height: 32px; border-radius: 8px; }
+.filter-bar.crud-filter { gap: 8px; padding: 10px 12px; margin-bottom: 12px; }
+.filter-bar.crud-filter .search { flex: 0 1 340px; min-width: 200px; }
+
+/* --- Picker dropdown: bounded scroll, single-line truncated items --- */
+.picker .picker-menu {
+  max-height: min(320px, 52vh); overflow-y: auto;
+  overscroll-behavior: contain; scrollbar-gutter: stable;
+}
+.picker .picker-item { align-items: center; padding: 7px 10px; }
+.picker .picker-item .avatar { flex: none; width: 28px; height: 28px; font-size: 11px; }
+.picker .picker-label, .picker .picker-sub {
+  display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.picker .picker-item > .grow { min-width: 0; }
+
+/* DA-032: status selects are badge-styled per stage in styles.css
+   section 17 (select[data-status]); only sizing lives here. */
+.orders-table td select[data-status] { min-height: 32px; }
+
+/* Order-form product lines wrap instead of overflowing the modal. */
+.row.order-line { flex-wrap: wrap; }
+.row.order-line > .grow { flex: 1 1 230px; min-width: 0; }
+
+/* Crud checkbox fields: label lives inside the check control only. */
+.form-grid .field > label:empty { display: none; }
+
+/* H1: uniform 32px row actions; print menu above sticky actions cell. */
+.orders-actions .btn.sm { height: 32px; min-height: 32px; display: inline-flex; align-items: center; }
+.orders-table .menu { max-width: min(300px, calc(100vw - 24px)); }
+.crud-table td.nowrap .btn.sm { height: 32px; min-height: 32px; }

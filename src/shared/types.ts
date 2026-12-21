@@ -28,7 +28,7 @@ export const ORDER_STATUS_LABELS: Record<OrderStatus, string> = {
 };
 
 export const PAYMENT_METHODS = [
-  'cash', 'bank_transfer', 'bkash', 'nagad', 'rocket', 'mobile_banking', 'card', 'other',
+  'cash', 'bank', 'card', 'bkash', 'nagad', 'rocket', 'upay', 'other_mfs',
 ] as const;
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
 

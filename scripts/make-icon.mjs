@@ -25,6 +25,8 @@ const SS = 4; // supersampling factor per axis for anti-aliasing
 const TILE = { x: 16, y: 16, w: 480, h: 480, r: 112 };
 // Hairline gold inset frame: rect x31 y31 450x450 rx98, stroke 3, opacity .38
 const FRAME = { x: 31, y: 31, w: 450, h: 450, r: 98 };
+// Hairline white edge frame: rect x17.5 y17.5 477x477 rx110, stroke 3, opacity .14
+const EDGE = { x: 17.5, y: 17.5, w: 477, h: 477, r: 110 };
 // Split-ribbon Z polygons (bar thickness 68, chamfered outer corners,
 // emerald cut across the diagonal), matching the SVG paths one-for-one:
 //   upper: M150 128 H362 L384 150 V196 L319 246 H219 L284 196 H128 V150 Z
@@ -68,26 +70,32 @@ function insidePolygon(x, y, poly) {
   return inside;
 }
 
+// Stroke band test: point lies within the 3px stroke centred on rect's edge.
+function onStroke(x, y, rect) {
+  const inset = { x: rect.x + 1.5, y: rect.y + 1.5, w: rect.w - 3, h: rect.h - 3, r: rect.r - 1.5 };
+  const outset = { x: rect.x - 1.5, y: rect.y - 1.5, w: rect.w + 3, h: rect.h + 3, r: rect.r + 1.5 };
+  return insideRoundedRect(x, y, outset) && !insideRoundedRect(x, y, inset);
+}
+
 function sample(x, y) {
   // Returns [r,g,b,a] floats 0..255 for one point in 512-space, or null.
+  // Paint order and gradient maths mirror the SVG exactly: gradients are
+  // objectBoundingBox, so t is the projection onto the gradient vector in
+  // the shape's normalised bbox coordinates.
   if (!insideRoundedRect(x, y)) return null;
-  let rgb = gradient(BG_STOPS, (x + y) / 1024);
-  // Top sheen: white 0.18 alpha fading to 0 at 42% height (SVG #sheen).
-  const sheen = 0.18 * Math.max(0, 1 - y / (512 * 0.42));
+  // Tile bg: gradient (0,0)->(1,1) over the tile bbox (16..496).
+  let rgb = gradient(BG_STOPS, ((x - 16) / 480 + (y - 16) / 480) / 2);
+  // Top sheen: white 0.18 alpha at tile top fading to 0 at 42% tile height.
+  const sheen = 0.18 * Math.max(0, 1 - ((y - 16) / 480) / 0.42);
   rgb = rgb.map((v) => v + (255 - v) * sheen);
-  // Hairline gold inset frame (stroke centred on the FRAME rect edge).
-  const inset = { x: FRAME.x + 1.5, y: FRAME.y + 1.5, w: FRAME.w - 3, h: FRAME.h - 3, r: FRAME.r - 1.5 };
-  const outset = { x: FRAME.x - 1.5, y: FRAME.y - 1.5, w: FRAME.w + 3, h: FRAME.h + 3, r: FRAME.r + 1.5 };
-  if (insideRoundedRect(x, y, outset) && !insideRoundedRect(x, y, inset)) {
-    rgb = rgb.map((v, k) => v + (FRAME_RGB[k] - v) * 0.38);
-  }
-  // Split-ribbon Z facets. SVG gradients run (0,0)->(0.35,1) in object
-  // bounding-box space; approximated here in 512-space, visually identical.
-  if (insidePolygon(x, y, Z_UPPER)) {
-    rgb = gradient(GOLD_TOP_STOPS, (y - 128) / 118 * 0.85 + (x - 128) / 256 * 0.15);
-  } else if (insidePolygon(x, y, Z_LOWER)) {
-    rgb = gradient(GOLD_BOTTOM_STOPS, (y - 266) / 118 * 0.85 + (x - 128) / 256 * 0.15);
-  }
+  // Hairline gold inset frame, then hairline white edge frame (SVG order).
+  if (onStroke(x, y, FRAME)) rgb = rgb.map((v, k) => v + (FRAME_RGB[k] - v) * 0.38);
+  if (onStroke(x, y, EDGE)) rgb = rgb.map((v) => v + (255 - v) * 0.14);
+  // Split-ribbon Z facets: gradient (0,0)->(0.35,1) over each facet's bbox
+  // (x 128..384, upper y 128..246 / lower y 266..384); t = projection.
+  const goldT = (y0) => (((x - 128) / 256) * 0.35 + (y - y0) / 118) / (0.35 ** 2 + 1);
+  if (insidePolygon(x, y, Z_UPPER)) rgb = gradient(GOLD_TOP_STOPS, goldT(128));
+  else if (insidePolygon(x, y, Z_LOWER)) rgb = gradient(GOLD_BOTTOM_STOPS, goldT(266));
   return [...rgb, 255];
 }
 
@@ -194,14 +202,26 @@ function writeBmp(path, w, h, pixel) {
 }
 const lerp = (a, b, t) => Math.round(a + (b - a) * t);
 function brandPixel(w, h) {
+  // Emerald field with the real mark (sample() in 512-space) centred on it,
+  // supersampled 3x3 so the ribbon edges stay clean at BMP sizes.
+  const side = Math.min(w, h) * 0.88;
+  const ox = (w - side) / 2, oy = (h - side) / 2;
   return (x, y) => {
     const t = (x / w + y / h) / 2;
     let r = lerp(14, 4, t), g = lerp(130, 36, t), b = lerp(98, 28, t);
-    // gold Z ribbon, centred
-    const cx = w / 2, cy = h / 2, s = Math.min(w, h) * 0.30, th = s * 0.34;
-    const inBar = Math.abs(x - cx) < s && (Math.abs(y - (cy - s)) < th / 2 || Math.abs(y - (cy + s)) < th / 2);
-    const diag = Math.abs((x - cx) + (y - cy)) < th * 0.75 && Math.abs(x - cx) < s && Math.abs(y - cy) < s;
-    if (inBar || diag) { r = 232; g = 179; b = 60; }
+    let sr = 0, sg = 0, sb = 0, n = 0;
+    for (let j = 0; j < 3; j++) for (let i = 0; i < 3; i++) {
+      const mx = ((x + (i + 0.5) / 3 - ox) / side) * 512;
+      const my = ((y + (j + 0.5) / 3 - oy) / side) * 512;
+      const s = sample(mx, my);
+      if (s) { sr += s[0]; sg += s[1]; sb += s[2]; n++; }
+    }
+    if (n) {
+      const a = n / 9;
+      r = Math.round(r * (1 - a) + (sr / n) * a);
+      g = Math.round(g * (1 - a) + (sg / n) * a);
+      b = Math.round(b * (1 - a) + (sb / n) * a);
+    }
     return [r, g, b];
   };
 }

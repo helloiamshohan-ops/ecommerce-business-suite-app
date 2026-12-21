@@ -1,11 +1,13 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Clock, HandCoins, PackageCheck, Plus, RotateCcw, Truck, X } from 'lucide-react';
 import { call } from '../api';
 import { CrudPage } from '../components/crud';
+import { EntityPicker } from '../components/picker';
+import { METHOD_VALUES, MethodBadge, humanNote, methodLabel } from './Finance';
 import { Empty, ErrorBox, Field, Modal, PageHead, SearchInput, Spinner, StatusBadge, useAction, useLoad } from '../components/ui';
 import { useApp } from '../context';
-import { formatDateLang, paymentMethodLabel, statusLabel, useI18n } from '../i18n';
-import { PAYMENT_METHODS, type Row } from '../types';
+import { enumLabel, formatDateLang, statusLabel, useI18n } from '../i18n';
+import type { Row } from '../types';
 import { asRows, fmtMoney, nameOf, parseQty, toPaisa, v } from '../utils';
 
 const initials = (name: string) => name.trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '?';
@@ -22,7 +24,7 @@ export function Purchases() {
   const [formOpen, setFormOpen] = useState(false);
   const [payFor, setPayFor] = useState<Row | null>(null);
   const [payAmount, setPayAmount] = useState('');
-  const [payMethod, setPayMethod] = useState('Cash');
+  const [payMethod, setPayMethod] = useState('cash');
   const effective = search || globalSearch;
   const { data, error, loading, reload } = useLoad(
     () => call('purchases.list', { search: effective || undefined, limit: 200 }), [effective]);
@@ -30,20 +32,12 @@ export function Purchases() {
   const totalDue = purchases.reduce((s, p) => s + Math.max(
     Number(v(p, 'totalPaisa', 'total_paisa') ?? 0) - Number(v(p, 'paidPaisa', 'paid_paisa') ?? 0), 0), 0);
 
-  const [suppliers, setSuppliers] = useState<Row[]>([]);
-  const [products, setProducts] = useState<Row[]>([]);
   const [supplierId, setSupplierId] = useState('');
   const [paid, setPaid] = useState('');
-  const [method, setMethod] = useState('Cash');
+  const [method, setMethod] = useState('cash');
   const [note, setNote] = useState('');
   const [lines, setLines] = useState<PLine[]>([{ productId: '', qty: '1', unitCost: '' }]);
   const [formError, setFormError] = useState('');
-
-  useEffect(() => {
-    if (!formOpen) return;
-    call('suppliers.list', { limit: 500 }).then((d) => setSuppliers(asRows(d))).catch(() => {});
-    call('products.list', { limit: 500 }).then((d) => setProducts(asRows(d))).catch(() => {});
-  }, [formOpen]);
 
   const total = useMemo(() => lines.reduce(
     (s, l) => s + toPaisa(l.unitCost) * (parseQty(l.qty) || 0), 0), [lines]);
@@ -76,7 +70,7 @@ export function Purchases() {
       <div className="toolbar filter-bar">
         <SearchInput value={search} onChange={setSearch} placeholder={t('purchases.searchPlaceholder')} />
         <span className="grow" />
-        <span className="chip">{t('purchases.shown', { count: purchases.length })}</span>
+        {!loading && !error && <span className="chip">{t('purchases.shown', { count: purchases.length })}</span>}
         <span className="chip">{t('purchases.supplierDueShown')} <b className="money">{fmtMoney(totalDue)}</b></span>
       </div>
       {!loading && !error && totalDue > 0 && (
@@ -87,7 +81,7 @@ export function Purchases() {
       {!loading && !error && (purchases.length === 0
         ? <div className="card"><Empty msg={t('purchases.noneYet')} /></div>
         : (
-          <div className="table-wrap"><table>
+          <div className="table-wrap scroll-table"><table>
             <thead><tr><th>{t('purchases.purchase')}</th><th>{t('suppliers.supplier')}</th><th className="right">{t('common.total')}</th>
               <th className="right">{t('common.paid')}</th><th className="right">{t('common.due')}</th><th></th></tr></thead>
             <tbody>{purchases.map((p) => {
@@ -95,11 +89,11 @@ export function Purchases() {
               const paidAmt = Number(v(p, 'paidPaisa', 'paid_paisa') ?? 0);
               return (
                 <tr key={p.id}>
-                  <td><b>#{v(p, 'purchaseNo', 'id')}</b>
-                    <div className="muted small">{formatDateLang(lang, v(p, 'createdAt', 'created_at', 'date'))}</div></td>
+                  <td className="nowrap"><b>{formatDateLang(lang, v(p, 'date', 'createdAt', 'created_at'))}</b>
+                    <div className="muted small">{statusLabel(lang, v(p, 'status'))}</div></td>
                   <td><div className="row">
                     <span className="avatar" aria-hidden>{initials(String(v(p, 'supplierName', 'supplier_name') ?? '?'))}</span>
-                    <span>{v(p, 'supplierName', 'supplier_name') ?? (v(p, 'supplierId', 'supplier_id') ? `#${v(p, 'supplierId', 'supplier_id')}` : '—')}</span>
+                    <span>{v(p, 'supplierName', 'supplier_name') ?? '—'}</span>
                   </div></td>
                   <td className="right money">{fmtMoney(totalAmt)}</td>
                   <td className="right money muted">{fmtMoney(paidAmt)}</td>
@@ -132,23 +126,23 @@ export function Purchases() {
           {formError && <div className="error-box" style={{ marginBottom: 12 }}>{formError}</div>}
           <h3 className="section-title">{t('suppliers.supplier')}</h3>
           <div className="grid cols2 form-grid">
-            <Field label={`${t('suppliers.supplier')} *`}><select value={supplierId} onChange={(e) => setSupplierId(e.target.value)}>
-              <option value="">{t('purchases.selectSupplierPlaceholder')}</option>
-              {suppliers.map((s) => <option key={s.id} value={s.id}>{nameOf(s)}</option>)}</select></Field>
+            <Field label={`${t('suppliers.supplier')} *`}>
+              <EntityPicker entity="suppliers" value={supplierId}
+                placeholder={t('purchases.selectSupplierPlaceholder')}
+                emptyLabel={t('purchases.selectSupplierPlaceholder')}
+                subOf={(r) => String(v(r, 'phone') ?? '')}
+                onChange={(id) => setSupplierId(id)} /></Field>
             <Field label={t('common.note')}><input value={note} onChange={(e) => setNote(e.target.value)} /></Field>
           </div>
           <h3 className="section-title" style={{ marginTop: 20 }}>{t('orders.items')}</h3>
           {lines.map((l, i) => (
             <div className="row" key={i} style={{ marginBottom: 9, alignItems: 'flex-end' }}>
               <div className="grow"><label>{t('products.product')}</label>
-                <select value={l.productId} onChange={(e) => {
-                  const p = products.find((x) => String(x.id) === e.target.value);
-                  setLines(lines.map((x, j) => j === i ? { ...x, productId: e.target.value,
-                    unitCost: p ? String((Number(v(p, 'purchasePricePaisa', 'purchase_price_paisa') ?? 0)) / 100) : x.unitCost } : x));
-                }}>
-                  <option value="">{t('purchases.selectProduct')}</option>
-                  {products.map((p) => <option key={p.id} value={p.id}>{nameOf(p)}</option>)}
-                </select></div>
+                <EntityPicker entity="products" value={l.productId}
+                  placeholder={t('purchases.selectProduct')} emptyLabel={t('purchases.selectProduct')}
+                  labelOf={(r) => `${nameOf(r)}${v(r, 'sku') ? ` (${v(r, 'sku')})` : ''}`}
+                  onChange={(id, row) => setLines(lines.map((x, j) => j === i ? { ...x, productId: id,
+                    unitCost: row ? String((Number(v(row, 'purchasePricePaisa', 'purchase_price_paisa') ?? 0)) / 100) : x.unitCost } : x))} /></div>
               <div style={{ width: 80 }}><label>{t('common.qty')}</label><input type="text" inputMode="numeric" value={l.qty}
                 onChange={(e) => setLines(lines.map((x, j) => j === i ? { ...x, qty: e.target.value } : x))} /></div>
               <div style={{ width: 140 }}><label>{t('purchases.unitCost')} ৳</label><input type="text" inputMode="decimal" value={l.unitCost}
@@ -166,18 +160,18 @@ export function Purchases() {
             <Field label={`${t('purchases.paidNow')} ৳`}><input type="text" inputMode="decimal" value={paid}
               onChange={(e) => setPaid(e.target.value)} /></Field>
             <Field label={t('orders.paymentMethod')}><select value={method} onChange={(e) => setMethod(e.target.value)}>
-              {PAYMENT_METHODS.map((m) => <option key={m} value={m}>{paymentMethodLabel(lang, m)}</option>)}</select></Field>
+              {METHOD_VALUES.map((m) => <option key={m} value={m}>{methodLabel(lang, m)}</option>)}</select></Field>
           </div>
         </Modal>
       )}
       {payFor && (
-        <Modal title={t('purchases.payTitle', { no: v(payFor, 'purchaseNo', 'id') })} onClose={() => setPayFor(null)}
+        <Modal title={t('purchases.payTitle', { no: v(payFor, 'supplierName', 'supplier_name') ?? formatDateLang(lang, v(payFor, 'date', 'createdAt', 'created_at')) })} onClose={() => setPayFor(null)}
           footer={<><button className="btn" onClick={() => setPayFor(null)}>{t('common.cancel')}</button>
             <button className="btn primary" disabled={busy || !payAmount || locked} title={locked ? t('demo.disabled') : undefined} onClick={() => run(async () => {
               await call('purchases.pay', {
                 id: payFor.id, purchaseId: payFor.id,
                 amountPaisa: toPaisa(payAmount), method: payMethod,
-                note: t('purchases.paymentNote', { id: payFor.id }),
+                note: t('purchases.paymentNote', { id: v(payFor, 'supplierName', 'supplier_name') ?? formatDateLang(lang, v(payFor, 'date', 'createdAt', 'created_at')) }),
               });
               setPayFor(null); reload();
             }, t('purchases.paymentRecorded'))}>{t('payments.record')}</button></>}>
@@ -195,7 +189,7 @@ export function Purchases() {
             <Field label={`${t('common.amount')} ৳`}><input type="text" inputMode="decimal" value={payAmount}
               onChange={(e) => setPayAmount(e.target.value)} /></Field>
             <Field label={t('common.method')}><select value={payMethod} onChange={(e) => setPayMethod(e.target.value)}>
-              {PAYMENT_METHODS.map((m) => <option key={m} value={m}>{paymentMethodLabel(lang, m)}</option>)}</select></Field>
+              {METHOD_VALUES.map((m) => <option key={m} value={m}>{methodLabel(lang, m)}</option>)}</select></Field>
           </div>
         </Modal>
       )}
@@ -213,21 +207,16 @@ export function Couriers() {
   const shipments = useLoad(() => call('courierShipments.list', { limit: 300 }), [tab]);
   const settlements = useLoad(() => call('settlements.list', { limit: 200 }), [tab]);
   const [settleOpen, setSettleOpen] = useState(false);
-  const [couriers, setCouriers] = useState<Row[]>([]);
   const [courierId, setCourierId] = useState('');
   const [amount, setAmount] = useState('');
-  const [method, setMethod] = useState('Bank Transfer');
+  const [method, setMethod] = useState('bank');
   const [note, setNote] = useState('');
   const [picked, setPicked] = useState<Set<any>>(new Set());
-
-  useEffect(() => {
-    if (settleOpen) call('couriers.list', { limit: 200 }).then((d) => setCouriers(asRows(d))).catch(() => {});
-  }, [settleOpen]);
 
   const shipRows = asRows(shipments.data);
   const pendingCod = shipRows
     .filter((s) => !/settled|collected/i.test(String(v(s, 'collectionStatus', 'settlementStatus', 'status') ?? '')))
-    .reduce((sum, s) => sum + Number(v(s, 'codPaisa', 'cod_paisa', 'codAmountPaisa') ?? 0), 0);
+    .reduce((sum, s) => sum + Number(v(s, 'codPaisa', 'cod_paisa', 'codAmountPaisa', 'cod_amount_paisa') ?? 0), 0);
   const unsettled = shipRows.filter((s) =>
     String(v(s, 'courierId', 'courier_id') ?? '') === courierId &&
     !/settled/i.test(String(v(s, 'settlementStatus', 'status') ?? '')));
@@ -240,18 +229,21 @@ export function Couriers() {
             onClick={() => { setSettleOpen(true); setPicked(new Set()); }}>
             <Plus size={16} /> {t('couriers.recordSettlement')}</button>)}
       </PageHead>
-      <div className="kpis" style={{ marginBottom: 16 }}>
-        <div className="kpi"><div className="ic"><Clock size={19} /></div>
+      <div className="kpis kpis-4" style={{ marginBottom: 16 }}>
+        <div className="kpi"><div className="ic warn"><Clock size={19} /></div>
           <div className="val money">{fmtMoney(pendingCod)}</div><div className="lbl">{t('dashboard.codPending')}</div>
           <div className="stat-delta">{t('couriers.codPendingHint')}</div></div>
-        <div className="kpi"><div className="ic"><Truck size={19} /></div>
-          <div className="val num">{shipRows.length}</div><div className="lbl">{t('couriers.shipmentsShown')}</div></div>
+        <div className="kpi"><div className="ic info"><Truck size={19} /></div>
+          <div className="val num">{shipRows.length}</div><div className="lbl">{t('couriers.shipmentsShown')}</div>
+          <div className="stat-delta">{t('couriers.shipmentsTab')}</div></div>
         <div className="kpi"><div className="ic"><PackageCheck size={19} /></div>
           <div className="val num">{shipRows.filter((s) => /delivered/i.test(String(s.status ?? ''))).length}</div>
-          <div className="lbl">{t('status.delivered')}</div></div>
-        <div className="kpi"><div className="ic"><RotateCcw size={19} /></div>
+          <div className="lbl">{t('status.delivered')}</div>
+          <div className="stat-delta">{t('couriers.settlementsTab')}</div></div>
+        <div className="kpi"><div className="ic danger"><RotateCcw size={19} /></div>
           <div className="val num">{shipRows.filter((s) => /returned|failed/i.test(String(s.status ?? ''))).length}</div>
-          <div className="lbl">{t('couriers.returnedFailed')}</div></div>
+          <div className="lbl">{t('couriers.returnedFailed')}</div>
+          <div className="stat-delta">{t('status.returned')}</div></div>
       </div>
       <div className="toolbar filter-bar"><div className="tabs">
         {(['shipments', 'settlements', 'companies'] as const).map((x) => (
@@ -261,7 +253,7 @@ export function Couriers() {
       </div></div>
 
       {tab === 'companies' && (
-        <CrudPage entity="couriers" module="couriers" title={t('couriers.title')}
+        <CrudPage entity="couriers" module="couriers" hideHead title={t('couriers.companiesTab')}
           singular={t('couriers.courier')} sub={t('couriers.companiesSub')}
           columns={[
             { label: t('couriers.courier'), render: (c) => (
@@ -290,19 +282,22 @@ export function Couriers() {
           : shipRows.length === 0
             ? <div className="card"><Empty msg={t('couriers.noShipments')} /></div>
             : (
-              <div className="table-wrap"><table>
+              <div className="table-wrap scroll-table"><table>
                 <thead><tr><th>{t('couriers.tracking')}</th><th>{t('orders.order')}</th><th>{t('couriers.courier')}</th><th>{t('common.status')}</th>
                   <th className="right">{t('orders.cod')}</th><th className="right">{t('couriers.charge')}</th><th>{t('couriers.settlement')}</th><th></th></tr></thead>
                 <tbody>{shipRows.map((s) => (
                   <tr key={s.id}>
-                    <td><b>{v(s, 'trackingId', 'tracking_id') ?? `#${s.id}`}</b>
+                    <td className="nowrap"><b>{v(s, 'trackingId', 'tracking_id') ?? v(s, 'internalTrackingId', 'internal_tracking_id') ?? '—'}</b>
+                      {v(s, 'trackingId', 'tracking_id') && v(s, 'internalTrackingId', 'internal_tracking_id')
+                        && String(v(s, 'trackingId', 'tracking_id')) !== String(v(s, 'internalTrackingId', 'internal_tracking_id'))
+                        && <div className="muted small">{t('orders.internalTrackingId')}: {v(s, 'internalTrackingId', 'internal_tracking_id')}</div>}
                       <div className="muted small">{formatDateLang(lang, v(s, 'createdAt', 'created_at', 'date'))}</div></td>
-                    <td className="num">#{v(s, 'orderId', 'order_id') ?? '—'}</td>
+                    <td className="num nowrap"><b>#{v(s, 'orderCode', 'order_code', 'code') ?? '—'}</b></td>
                     <td><div className="row">
                       <span className="avatar" aria-hidden>{initials(String(v(s, 'courierName', 'courier_name') ?? '?'))}</span>
                       <span>{v(s, 'courierName', 'courier_name') ?? '—'}</span></div></td>
                     <td>{can('couriers', 'edit') || locked
-                      ? <select value={String(s.status ?? 'pending')} style={{ width: 'auto' }} aria-label={t('couriers.shipmentStatus')}
+                      ? <select value={String(s.status ?? 'pending')} data-status={String(s.status ?? 'pending')} style={{ width: 'auto' }} aria-label={t('couriers.shipmentStatus')}
                           disabled={locked} title={locked ? t('demo.disabled') : undefined}
                           onChange={(e) => run(async () => {
                             await call('courierShipments.update', { id: s.id, data: { status: e.target.value } });
@@ -328,16 +323,16 @@ export function Couriers() {
           : asRows(settlements.data).length === 0
             ? <div className="card"><Empty msg={t('couriers.noSettlements')} /></div>
             : (
-              <div className="table-wrap"><table>
+              <div className="table-wrap scroll-table"><table>
                 <thead><tr><th>{t('common.date')}</th><th>{t('couriers.courier')}</th><th>{t('common.method')}</th><th>{t('common.note')}</th><th className="right">{t('couriers.amountReceived')}</th></tr></thead>
                 <tbody>{asRows(settlements.data).map((s) => (
                   <tr key={s.id}>
                     <td className="nowrap">{formatDateLang(lang, v(s, 'createdAt', 'created_at', 'date'))}</td>
                     <td><div className="row">
                       <span className="avatar" aria-hidden>{initials(String(v(s, 'courierName', 'courier_name') ?? '?'))}</span>
-                      <span>{v(s, 'courierName', 'courier_name') ?? `#${v(s, 'courierId', 'courier_id') ?? '—'}`}</span></div></td>
-                    <td>{v(s, 'method') ? <span className="chip">{paymentMethodLabel(lang, v(s, 'method'))}</span> : '—'}</td>
-                    <td className="muted">{s.note ?? '—'}</td>
+                      <span>{v(s, 'courierName', 'courier_name') ?? '—'}</span></div></td>
+                    <td><MethodBadge lang={lang} method={v(s, 'method')} /></td>
+                    <td className="muted">{humanNote(lang, s.note)}</td>
                     <td className="right money"><b>{fmtMoney(v(s, 'amountPaisa', 'amount_paisa'))}</b></td>
                   </tr>))}
                 </tbody>
@@ -358,13 +353,15 @@ export function Couriers() {
           <div className="banner" style={{ marginBottom: 14 }}><CheckCircle2 size={16} />
             <span>{t('couriers.settleBanner')}</span></div>
           <div className="grid cols3 form-grid">
-            <Field label={`${t('couriers.courier')} *`}><select value={courierId} onChange={(e) => { setCourierId(e.target.value); setPicked(new Set()); }}>
-              <option value="">{t('couriers.selectCourier')}</option>
-              {couriers.map((c) => <option key={c.id} value={c.id}>{nameOf(c)}</option>)}</select></Field>
-            <Field label={`${t('couriers.grossCod')} *`}><input type="text" inputMode="decimal" value={amount}
+            <Field label={`${t('couriers.courier')} *`}>
+              <EntityPicker entity="couriers" value={courierId}
+                placeholder={t('couriers.selectCourier')} emptyLabel={t('couriers.selectCourier')}
+                subOf={(r) => String(v(r, 'phone') ?? '')}
+                onChange={(id) => { setCourierId(id); setPicked(new Set()); }} /></Field>
+            <Field label={`${t('couriers.amountReceived')} ৳ *`}><input type="text" inputMode="decimal" value={amount}
               onChange={(e) => setAmount(e.target.value)} /></Field>
             <Field label={t('common.method')}><select value={method} onChange={(e) => setMethod(e.target.value)}>
-              {PAYMENT_METHODS.map((m) => <option key={m} value={m}>{paymentMethodLabel(lang, m)}</option>)}</select></Field>
+              {METHOD_VALUES.map((m) => <option key={m} value={m}>{methodLabel(lang, m)}</option>)}</select></Field>
           </div>
           <div style={{ marginTop: 12 }}><Field label={t('common.note')}>
             <input value={note} onChange={(e) => setNote(e.target.value)} placeholder={t('couriers.settleNotePlaceholder')} /></Field></div>
@@ -372,22 +369,22 @@ export function Couriers() {
             <>
               <h3 className="section-title" style={{ marginTop: 20 }}>{t('couriers.unsettledForCourier')}</h3>
               {unsettled.length === 0 ? <Empty msg={t('couriers.noUnsettled')} /> : (
-                <table style={{ minWidth: 0 }}><thead><tr><th></th><th>{t('couriers.tracking')}</th><th>{t('orders.order')}</th><th>{t('common.status')}</th><th className="right">{t('orders.cod')}</th></tr></thead>
+                <div className="table-wrap scroll-table"><table style={{ minWidth: 0 }}><thead><tr><th></th><th>{t('couriers.tracking')}</th><th>{t('orders.order')}</th><th>{t('common.status')}</th><th className="right">{t('orders.cod')}</th></tr></thead>
                   <tbody>{unsettled.map((s) => (
                     <tr key={s.id}>
                       <td><input type="checkbox" style={{ width: 'auto' }} checked={picked.has(s.id)}
                         onChange={() => setPicked((p) => { const n = new Set(p); n.has(s.id) ? n.delete(s.id) : n.add(s.id); return n; })} /></td>
-                      <td>{v(s, 'trackingId', 'tracking_id') ?? `#${s.id}`}</td>
-                      <td>#{v(s, 'orderId', 'order_id') ?? '—'}</td>
+                      <td className="nowrap">{v(s, 'trackingId', 'tracking_id') ?? v(s, 'internalTrackingId', 'internal_tracking_id') ?? '—'}</td>
+                      <td className="nowrap"><b>#{v(s, 'orderCode', 'order_code', 'code') ?? '—'}</b></td>
                       <td><StatusBadge status={s.status} /></td>
                       <td className="right money"><b>{fmtMoney(v(s, 'codPaisa', 'cod_paisa', 'codAmountPaisa'))}</b></td>
                     </tr>))}
-                  </tbody></table>)}
+                  </tbody></table></div>)}
               {picked.size > 0 && (
                 <div className="banner ok" style={{ marginTop: 12 }}><CheckCircle2 size={16} />
                   <span>{t('couriers.selectedCod', { count: picked.size,
                     amount: fmtMoney(unsettled.filter((s) => picked.has(s.id))
-                      .reduce((sum, s) => sum + Number(v(s, 'codPaisa', 'cod_paisa', 'codAmountPaisa') ?? 0), 0)) })}</span></div>)}
+                      .reduce((sum, s) => sum + Number(v(s, 'codPaisa', 'cod_paisa', 'codAmountPaisa', 'cod_amount_paisa') ?? 0), 0)) })}</span></div>)}
             </>
           )}
         </Modal>

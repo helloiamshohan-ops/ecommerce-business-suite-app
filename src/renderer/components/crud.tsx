@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Check, Columns3, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { call } from '../api';
 import { DensityToggle, Empty, ErrorBox, Field, Modal, PageHead, SearchInput, SkeletonRows, focusFirstError, useAction, useLoad, useUi } from './ui';
@@ -7,6 +7,7 @@ import { useApp } from '../context';
 import { useI18n } from '../i18n';
 import { asRows, fmtNum, normalizePhone, parseNum, toPaisa, toTaka, v } from '../utils';
 import type { Row } from '../types';
+import './tables.css';
 
 export interface CrudField {
   key: string;            // payload key
@@ -31,16 +32,23 @@ function fieldValue(row: Row | null, f: CrudField): string {
 }
 
 /** Generic list + create/edit/delete page backed by `<entity>.*` methods. */
-export function CrudPage({ entity, title, singular, sub, module, columns, fields, searchPlaceholder, extraActions, onRowClick }: {
+export function CrudPage({ entity, title, singular, sub, module, columns, fields, searchPlaceholder, extraActions, onRowClick, eyebrow, toolbar, hideHead }: {
   entity: string; title: string;
   /** Translated singular noun for Add/Edit/Delete copy (defaults to title). */
   singular?: string; sub?: string; module: string;
   columns: CrudColumn[]; fields: CrudField[]; searchPlaceholder?: string;
   extraActions?: (r: Row, reload: () => void) => React.ReactNode;
   onRowClick?: (r: Row) => void;
+  /** Page eyebrow rendered inside the PageHead (DA-022: no orphan eyebrow). */
+  eyebrow?: string;
+  /** Extra toolbar rendered below the title, above the filter bar (DA-022). */
+  toolbar?: React.ReactNode;
+  /** Embedded list (e.g. courier companies, accounts): compact heading
+   *  instead of a second page H1 (DA-022). */
+  hideHead?: boolean;
 }) {
   const { can, globalSearch, demo, readOnly, quickCreate } = useApp();
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const demoTitle = t('demo.disabled');
   const locked = demo || readOnly;
   const { confirm } = useUi();
@@ -50,6 +58,8 @@ export function CrudPage({ entity, title, singular, sub, module, columns, fields
   const [form, setForm] = useState<Record<string, string>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [colsOpen, setColsOpen] = useState(false);
+  const [visibleCount, setVisibleCount] = useState(100);
+  const colsRef = useRef<HTMLSpanElement>(null);
   const [hiddenCols, setHiddenCols] = useState<string[]>(() => {
     try { return JSON.parse(localStorage.getItem(`zorvian.cols.${entity}`) || '[]'); } catch { return []; }
   });
@@ -66,6 +76,20 @@ export function CrudPage({ entity, title, singular, sub, module, columns, fields
   const { data, error, loading, reload } = useLoad(
     () => call(`${entity}.list`, { search: effective || undefined, limit: 300 }), [effective, entity]);
   const rows = asRows(data);
+  const visibleRows = rows.slice(0, visibleCount);
+  useEffect(() => { setVisibleCount(100); }, [effective, entity]);
+  // Close the column-visibility menu on outside click / Escape.
+  useEffect(() => {
+    if (!colsOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (colsRef.current && !colsRef.current.contains(e.target as Node)) setColsOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setColsOpen(false); };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => { document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey); };
+  }, [colsOpen]);
   const item = singular ?? title;
   const recordWord = (n: number) => t(n === 1 ? 'common.record' : 'common.records');
   const searching = Boolean(effective?.trim());
@@ -107,14 +131,26 @@ export function CrudPage({ entity, title, singular, sub, module, columns, fields
 
   return (
     <div>
-      <PageHead title={title} sub={sub}>
-        {(can(module, 'create') || locked) && (
-          <button className="btn gold" disabled={locked} title={locked ? demoTitle : undefined}
-            onClick={() => open(null)}>
-            <Plus size={16} /> {t('common.addItem', { item })}</button>)}
-      </PageHead>
+      {hideHead ? (
+        <div className="card-head">
+          <div className="grow"><h3>{title}</h3>
+            {sub && <p className="muted small">{sub}</p>}</div>
+          {(can(module, 'create') || locked) && (
+            <button className="btn gold" disabled={locked} title={locked ? demoTitle : undefined}
+              onClick={() => open(null)}>
+              <Plus size={16} /> {t('common.addItem', { item })}</button>)}
+        </div>
+      ) : (
+        <PageHead eyebrow={eyebrow} title={title} sub={sub}>
+          {(can(module, 'create') || locked) && (
+            <button className="btn gold" disabled={locked} title={locked ? demoTitle : undefined}
+              onClick={() => open(null)}>
+              <Plus size={16} /> {t('common.addItem', { item })}</button>)}
+        </PageHead>
+      )}
+      {toolbar}
 
-      <div className="filter-bar toolbar">
+      <div className="filter-bar toolbar crud-filter">
         <SearchInput value={search} onChange={setSearch}
           placeholder={searchPlaceholder || t('common.searchItem', { item: title })} />
         {search && (
@@ -126,7 +162,7 @@ export function CrudPage({ entity, title, singular, sub, module, columns, fields
             : t('common.recordsCount', { count: fmtNum(rows.length), record: recordWord(rows.length) })}</span>)}
         <span className="grow" />
         <DensityToggle />
-        <span className="menu-wrap">
+        <span className="menu-wrap" ref={colsRef}>
           <button className="btn outline sm" onClick={() => setColsOpen(!colsOpen)}
             aria-expanded={colsOpen} title={t('common.columnsTitle')}><Columns3 size={14} /> {t('common.columns')}</button>
           {colsOpen && (
@@ -157,12 +193,13 @@ export function CrudPage({ entity, title, singular, sub, module, columns, fields
           </div>)
         : (
           <div className="table-wrap" style={loading ? { opacity: 0.55 } : undefined} aria-busy={loading}>
-            <table>
+            <div className="scroll-table" style={{ border: 'none', borderRadius: 0, boxShadow: 'none' }}>
+            <table className="crud-table">
               <thead><tr>
                 {visibleColumns.map((c) => <th key={c.label} className={c.right ? 'right' : ''}>{c.label}</th>)}
                 <th className="right"><span className="small muted">{t('common.actions')}</span></th>
               </tr></thead>
-              <tbody>{rows.map((r) => (
+              <tbody>{visibleRows.map((r) => (
                 <tr key={r.id} onClick={() => onRowClick?.(r)} style={onRowClick ? { cursor: 'pointer' } : undefined}>
                   {visibleColumns.map((c) => (
                     <td key={c.label} className={c.right ? 'right nowrap money' : ''}>{c.render(r)}</td>))}
@@ -184,12 +221,17 @@ export function CrudPage({ entity, title, singular, sub, module, columns, fields
                 </tr>))}
               </tbody>
             </table>
+            </div>
             <div className="table-foot row">
               <span className="small muted grow">
-                {t('common.showingRecords', { count: fmtNum(rows.length), record: recordWord(rows.length) })}
+                {t('common.showingRecords', { count: fmtNum(visibleRows.length), record: recordWord(visibleRows.length) })}
+                {rows.length > visibleRows.length ? ` / ${fmtNum(rows.length)}` : ''}
                 {searching ? ` ${t('common.matching', { query: effective.trim() })}` : ''}
                 {rows.length >= 300 ? ` ${t('common.first300')}` : ''}
               </span>
+              {rows.length > visibleRows.length && (
+                <button className="btn sm outline" onClick={() => setVisibleCount((c) => c + 100)}>
+                  {t('common.showMore')} ({fmtNum(rows.length)})</button>)}
               {loading && <span className="small muted">{t('common.refreshing')}</span>}
             </div>
           </div>
@@ -212,7 +254,7 @@ export function CrudPage({ entity, title, singular, sub, module, columns, fields
             {fields.map((f) => (
               <div key={f.key}
                 style={f.type === 'textarea' || f.type === 'checkbox' ? { gridColumn: '1 / -1' } : undefined}>
-                <Field label={f.label + (f.type === 'money' ? ' ৳' : '')} required={f.required}
+                <Field label={f.type === 'checkbox' ? '' : f.label + (f.type === 'money' ? ' ৳' : '')} required={f.required}
                   error={errors[f.key] || undefined}>
                   {f.type === 'picker' && f.pickerEntity
                     ? <EntityPicker entity={f.pickerEntity} value={form[f.key] ?? ''}
@@ -227,19 +269,20 @@ export function CrudPage({ entity, title, singular, sub, module, columns, fields
                       ? <select value={form[f.key] ?? ''} aria-invalid={Boolean(errors[f.key])}
                           onChange={(e) => update(f.key, e.target.value)}>
                           <option value="">{t('common.selectPlaceholder')}</option>
+                          {form[f.key] && !(f.options ?? []).some((o) => o.value === form[f.key]) && (
+                            <option value={form[f.key]}>{form[f.key]}</option>)}
                           {(f.options ?? []).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
                         </select>
                       : f.type === 'checkbox'
                         ? <label className="check"><input type="checkbox" checked={form[f.key] === 'true'}
                             onChange={(e) => update(f.key, e.target.checked ? 'true' : 'false')} /> {f.label}</label>
                         : <input type={f.type === 'date' ? 'date' : 'text'}
+                            lang={f.type === 'date' ? (lang === 'bn' ? 'bn-BD' : 'en-GB') : undefined}
                             inputMode={f.type === 'money' || f.type === 'number' ? 'decimal' : /phone/i.test(f.key) ? 'tel' : undefined}
                             className={f.type === 'money' || f.type === 'number' ? 'num' : undefined}
                             aria-invalid={Boolean(errors[f.key])}
                             value={form[f.key] ?? ''} placeholder={f.placeholder}
                             onChange={(e) => update(f.key, e.target.value)} />}
-                  {!errors[f.key] && f.type === 'money' && (
-                    <div className="small muted" style={{ marginTop: 4 }}>{t('common.amountInTaka')}</div>)}
                   {!errors[f.key] && f.type === 'picker' && (
                     <div className="small muted" style={{ marginTop: 4 }}>{t('common.pickerHint')}</div>)}
                 </Field>

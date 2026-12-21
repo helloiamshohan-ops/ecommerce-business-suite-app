@@ -268,7 +268,8 @@ describe('order timeline, export pack, barcode labels, settings', () => {
       'customers.csv', 'expenses.csv', 'orders.csv', 'payments.csv',
       'products.csv', 'suppliers.csv']);
     expect(pack.files['products.csv']).toContain('Widget');
-    expect(pack.files['orders.csv']).toContain('due_paisa');
+    expect(pack.files['orders.csv']).toContain('Due (৳)'); // DA-007 human headers/taka
+    expect(pack.files['orders.csv']).not.toContain('_paisa');
     expect(pack.counts['orders.csv']).toBe(2);
     expect(isDemoReadMethod('reports.exportPack')).toBe(true);
     // Date filter narrows dated entities only.
@@ -346,7 +347,7 @@ describe('demo mode: new reads work, mutations still blocked', () => {
         { id: orders.rows[0].id }) as Any;
       expect(tl.events.length).toBeGreaterThan(0);
       const pack = await demo.dispatch('reports.exportPack', {}) as Any;
-      expect(pack.files['products.csv']).toContain('name');
+      expect(pack.files['products.csv']).toContain('Product Name');
       const products = await demo.dispatch('products.list', { limit: 1 }) as Any;
       const sheet = await demo.dispatch('print.render',
         { kind: 'barcode-labels', productIds: [products.rows[0].id] }) as Any;
@@ -481,7 +482,7 @@ describe('M9 hashed sessions + idle timeout', () => {
 
   it('migration v3 hashes pre-existing plaintext session tokens in place', async () => {
     const { openDatabase, SCHEMA_VERSION } = await import('../src/main/db');
-    expect(SCHEMA_VERSION).toBe(3);
+    expect(SCHEMA_VERSION).toBe(4);
     const migDir = fs.mkdtempSync(path.join(os.tmpdir(), 'zorvian-mig-'));
     try {
       const dbPath = path.join(migDir, 'old.db');
@@ -503,5 +504,123 @@ describe('M9 hashed sessions + idle timeout', () => {
     } finally {
       fs.rmSync(migDir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('payment methods (owner contract) + H4 core fixes', () => {
+  it('every canonical method round-trips payment + named account balance', async () => {
+    const methods: Array<[string, string]> = [
+      ['cash', 'Cash'], ['bank', 'Bank'], ['bkash', 'bKash'], ['nagad', 'Nagad'],
+      ['rocket', 'Rocket'], ['upay', 'Upay'], ['card', 'Card'],
+      ['other_mfs', 'Other MFS'],
+    ];
+    const before = new Map((await call('accounts.list', {})).rows
+      .map((a: Any) => [a.name, a.balance_paisa]));
+    for (const [method] of methods) {
+      const pay = await call('payments.create', {
+        direction: 'in', partyType: 'customer', amountPaisa: 1000, method,
+        note: `method ${method}`,
+      });
+      expect(pay.method).toBe(method);
+    }
+    const after = new Map((await call('accounts.list', {})).rows
+      .map((a: Any) => [a.name, a.balance_paisa]));
+    for (const [, account] of methods) {
+      expect(after.get(account) - (before.get(account) ?? 0), account).toBe(1000);
+    }
+  });
+
+  it('legacy spellings normalise; invalid methods are rejected everywhere', async () => {
+    const legacy = await call('payments.create', {
+      direction: 'in', partyType: 'customer', amountPaisa: 500,
+      method: 'Bank Transfer',
+    });
+    expect(legacy.method).toBe('bank');
+    const mfs = await call('payments.create', {
+      direction: 'in', partyType: 'customer', amountPaisa: 500,
+      method: 'mobile_banking',
+    });
+    expect(mfs.method).toBe('other_mfs');
+    await expect(call('payments.create', {
+      direction: 'in', partyType: 'customer', amountPaisa: 500, method: 'bitcoin',
+    })).rejects.toThrow(/Invalid payment method/);
+    await expect(call('expenses.create', {
+      data: { amountPaisa: 500, method: 'paypal' },
+    })).rejects.toThrow(/Invalid payment method/);
+    await expect(call('income.create', {
+      data: { amountPaisa: 500, method: 'exchange_credit' },
+    })).rejects.toThrow(/Invalid payment method/);
+    const product = await call('products.create', { data: {
+      name: 'Method Widget', sku: 'MW-1', purchasePricePaisa: 100,
+      sellingPricePaisa: 200, currentStock: 5 } });
+    await expect(call('orders.create', {
+      customer: { name: 'Bad Method', phone: '01766666666' },
+      items: [{ productId: product.id, qty: 1 }], paymentMethod: 'venmo',
+    })).rejects.toThrow(/Invalid payment method/);
+    const upayOrder = await call('orders.create', {
+      customer: { name: 'Upay Customer', phone: '01777777777' },
+      items: [{ productId: product.id, qty: 1 }],
+      advancePaisa: 100, paymentMethod: 'upay',
+    });
+    expect(upayOrder.payment_method).toBe('upay');
+  });
+
+  it('DA-010: customers list carries real totals; DA-042: income rejects expense category', async () => {
+    const { dueOrder } = await seedShop();
+    const customers = await call('customers.list', {});
+    const due = customers.rows.find((c: Any) => c.name === 'Due Customer');
+    expect(due.totalPurchasePaisa).toBe(dueOrder.total_paisa);
+    expect(due.duePaisa).toBeGreaterThan(0);
+    const expenseCats = await call('expenseCategories.list', {});
+    const incomeCats = await call('incomeCategories.list', {});
+    expect(incomeCats.rows.map((c: Any) => c.name)).toContain('Commission');
+    await expect(call('income.create', {
+      data: { amountPaisa: 1000, method: 'upay',
+        categoryId: expenseCats.rows[0].id },
+    })).rejects.toThrow(/not an income category/);
+    const income = await call('income.create', {
+      data: { amountPaisa: 1000, method: 'upay',
+        categoryId: incomeCats.rows[0].id, note: 'Upay income' },
+    });
+    expect(income.method).toBe('upay');
+  });
+
+  it('DA-007: CSV import accepts human headers with taka prices', async () => {
+    const res = await call('import.csv', {
+      entity: 'products',
+      csv: 'Product Name,SKU,Purchase Price (৳),Selling Price (৳),Current Stock\n' +
+        'Human Widget,HW-1,400,750.50,3\n',
+    });
+    expect(res.created).toBe(1);
+    const found = await call('products.list', { search: 'Human Widget' });
+    expect(found.rows[0].purchase_price_paisa).toBe(40000);
+    expect(found.rows[0].selling_price_paisa).toBe(75050);
+  });
+
+  it('DA-011/048/050: print honours settings, BN labels, one COD figure', async () => {
+    const { order } = await seedShop();
+    await call('settings.update', { data: {
+      printFontSize: 15, printAlignment: 'left', printMarginMm: 8,
+      thermalWidth: 58, dateFormat: 'DD MMM YYYY',
+    } });
+    const thermal = await call('print.render',
+      { kind: 'thermal', orderId: order.id, lang: 'bn' });
+    expect(thermal.kind).toBe('thermal58'); // default thermal width consumed
+    expect(thermal.html).toContain('font-size: 15px');
+    expect(thermal.html).toContain('text-align: left');
+    expect(thermal.html).toContain('COD আদায়');
+    expect(thermal.html).toContain('পরিশোধিত');
+    expect(thermal.html).not.toContain('Advance / Paid');
+    const slip = await call('print.render',
+      { kind: 'a4-slip', orderId: order.id, lang: 'en' });
+    expect(slip.html).toContain('@page { size: A4; margin: 8mm; }');
+    expect(slip.html).toContain('COD Collection Amount');
+    expect(slip.html).not.toContain('Remaining (COD)');
+    expect(slip.html).not.toContain('- ৳');
+    const invoice = await call('print.render',
+      { kind: 'a4-invoice', orderId: order.id, invoiceTemplate: 'compact' });
+    expect(invoice.html).toContain('class="compact"');
+    expect(invoice.html).toContain('Remaining (COD)');
+    expect(invoice.html).not.toContain('COD Collection Amount');
   });
 });
