@@ -7,6 +7,28 @@ Releases are extracted from this file (see docs/RELEASE.md).
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-21
+
+Perfection fixes from owner Demo screenshots (apply to Demo + main +
+Generator shared UI):
+- Collapsed nav rail redesigned (centred 44px buttons, no clipping,
+  fixed tooltips); topbar fluid, search expands, controls right-aligned.
+- Orders table fits 100% with no horizontal scroll at 1024-1920px in
+  both nav states; View/Print never clipped.
+- Dashboard Sales Performance hourly chart on Today (never empty);
+  Monthly goal card filled with pace chart/projection; Quick Actions
+  uniform spacing both nav states; KPI semantics consistent; Courier
+  COD amounts real; Top channel label fixed.
+- Demo/business identity: purchaser business (demo: Nokshi Online Shop,
+  NS tile) in sidebar/greeting/breadcrumbs; MERQO software identity only
+  in footer/About/banner. Window title MERQO.
+- Thermal print: no signature on thermal; exact 48mm/72mm printable
+  widths researched per printer model (docs/THERMAL_PRINT.md); A4
+  signature space retained.
+- Bengali mode: Bengali digits everywhere (money/dates/counts/percent/
+  charts/print), identifiers stay Latin; English fully English.
+- docs/MASTER_PLAN.md: every requirement, status, evidence.
+
 ## [1.0.0] - 2026-12-21
 
 **MERQO e-Commerce Suite 1.0.0 — A Product Of MERQO Online.**

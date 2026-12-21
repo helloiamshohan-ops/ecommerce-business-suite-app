@@ -1,13 +1,17 @@
 import type { Row } from './types';
 import {
   normalizeDigits, formatDateLang, formatDateTimeLang, formatTimeLang,
+  formatNumberLang, formatPercentLang, localizeDigits, getCurrentLang,
   getFormatSettings, setFormatSettings, subscribeFormatSettings,
-  type FormatSettings,
+  type FormatSettings, type Lang,
 } from './i18n/translate';
 import { call, getToken } from './api';
 
-export { normalizeDigits, getFormatSettings, setFormatSettings, subscribeFormatSettings };
-export type { FormatSettings };
+export {
+  normalizeDigits, localizeDigits, getCurrentLang,
+  getFormatSettings, setFormatSettings, subscribeFormatSettings,
+};
+export type { FormatSettings, Lang };
 
 /** First defined value among candidate keys (tolerates camelCase / snake_case rows). */
 export function v(row: Row | null | undefined, ...keys: string[]): any {
@@ -74,6 +78,10 @@ export interface FmtMoneyOpts {
   whole?: boolean;
   /** Override the decimal-places setting for this call. */
   decimals?: 0 | 2;
+  /** Digit language; defaults to the current UI language (Track G:
+   *  BN = Bengali digits ০-৯, EN = Western). Call sites normally omit
+   *  this — LanguageProvider keeps the current-language store in sync. */
+  lang?: Lang;
 }
 
 function moneyValue(paisa: any): number | null {
@@ -94,61 +102,74 @@ export function fmtMoney(paisa: any, opts: FmtMoneyOpts = {}): string {
   refreshFormatSettings();
   const n = moneyValue(paisa);
   if (n === null) return '—';
+  const lang = opts.lang ?? getCurrentLang();
   const precision = opts.decimals ?? getFormatSettings().decimalPrecision;
   const whole = opts.whole === true || precision === 0 || !Number.isInteger(n);
   if (whole) {
     const taka = Math.round(Math.abs(n) / 100);
-    return `${n < 0 && taka !== 0 ? '-' : ''}৳${groupTaka(taka, 0)}`;
+    return localizeDigits(lang, `${n < 0 && taka !== 0 ? '-' : ''}৳${groupTaka(taka, 0)}`);
   }
   const abs = Math.abs(n);
   const taka = Math.floor(abs / 100);
   const rem = abs % 100;
   const sign = n < 0 ? '-' : '';
-  return rem === 0
+  return localizeDigits(lang, rem === 0
     ? `${sign}৳${groupTaka(taka, 0)}`
-    : `${sign}৳${groupTaka(taka, 0)}.${String(rem).padStart(2, '0')}`;
+    : `${sign}৳${groupTaka(taka, 0)}.${String(rem).padStart(2, '0')}`);
 }
 
-/** Whole-taka money for chart axes, averages and summary KPIs (DA-009). */
-export const fmtMoneyWhole = (paisa: any): string => fmtMoney(paisa, { whole: true });
+/** Whole-taka money for chart axes, averages and summary KPIs (DA-009).
+ *  Axis labels therefore follow the digit rule with no call-site change. */
+export const fmtMoneyWhole = (paisa: any, lang?: Lang): string =>
+  fmtMoney(paisa, { whole: true, lang });
 /** Alias for chart axis labels. */
 export const fmtMoneyAxis = fmtMoneyWhole;
 
 /** Signed money with the sign before ৳ (+৳1,234 / −৳1,234); missing
  *  data stays a bare '—' (no dangling +/−). For in/out ledgers. */
-export function fmtMoneySigned(paisa: any, direction?: 'in' | 'out' | string): string {
+export function fmtMoneySigned(
+  paisa: any, direction?: 'in' | 'out' | string, opts: FmtMoneyOpts = {},
+): string {
   const n = moneyValue(paisa);
   if (n === null) return '—';
-  if (direction === 'out') return `−${fmtMoney(Math.abs(n))}`;
-  if (direction === 'in') return `+${fmtMoney(Math.abs(n))}`;
-  return n < 0 ? `−${fmtMoney(Math.abs(n))}` : `+${fmtMoney(n)}`;
+  if (direction === 'out') return `−${fmtMoney(Math.abs(n), opts)}`;
+  if (direction === 'in') return `+${fmtMoney(Math.abs(n), opts)}`;
+  return n < 0 ? `−${fmtMoney(Math.abs(n), opts)}` : `+${fmtMoney(n, opts)}`;
 }
 
-/** Count/quantity display; missing data is '—', not a fake 0. */
-export const fmtNum = (n: any): string => {
-  const v = moneyValue(n);
-  return v === null ? '—' : v.toLocaleString('en-IN');
-};
+/** Count/quantity display; missing data is '—', not a fake 0.
+ *  Bengali digits in BN mode, Western in EN (Track G). */
+export const fmtNum = (n: any, lang: Lang = getCurrentLang()): string =>
+  formatNumberLang(lang, n);
 
-// --- Dates (DA-011 / DA-012) ---------------------------------------------
-// Screen dates follow the Regional date/time-format settings via
-// i18n/translate (formatDateLang is the language-aware entry point for
-// components; these keep the historical English-default signatures).
-export function fmtDate(d: any): string {
+/** Percent display (percent-points; { ratio: true } for 0..1).
+ *  Use instead of raw toFixed()+'%' so BN shows ১২.৫% (Track G). */
+export const fmtPercent = (
+  value: any,
+  opts: { decimals?: number; ratio?: boolean; lang?: Lang } = {},
+): string => formatPercentLang(opts.lang ?? getCurrentLang(), value, opts);
+
+// --- Dates (DA-011 / DA-012 / Track G) -----------------------------------
+// Screen dates follow the Regional date/time-format settings AND the
+// UI language via i18n/translate: BN = Bengali month names + Bengali
+// digits, EN = English + Western digits. The lang argument is optional
+// (defaults to the current UI language) so existing call sites need
+// no change; components may still pass lang explicitly.
+export function fmtDate(d: any, lang: Lang = getCurrentLang()): string {
   refreshFormatSettings();
-  return formatDateLang('en', d);
+  return formatDateLang(lang, d);
 }
-export function fmtTime(d: any): string {
+export function fmtTime(d: any, lang: Lang = getCurrentLang()): string {
   refreshFormatSettings();
-  return formatTimeLang('en', d);
+  return formatTimeLang(lang, d);
 }
-export function fmtDateTime(d: any): string {
+export function fmtDateTime(d: any, lang: Lang = getCurrentLang()): string {
   refreshFormatSettings();
-  return formatDateTimeLang('en', d);
+  return formatDateTimeLang(lang, d);
 }
-export const todayISO = () => new Date().toISOString().slice(0, 10);
+export const todayISO = () => { const d=new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; }; // local date (Dhaka mornings)
 export function daysAgoISO(days: number): string {
-  const d = new Date(); d.setDate(d.getDate() - days); return d.toISOString().slice(0, 10);
+  const d = new Date(); d.setDate(d.getDate() - days); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
 }
 export const titleCase = (s: any) =>
   String(s ?? '').replace(/[_-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());

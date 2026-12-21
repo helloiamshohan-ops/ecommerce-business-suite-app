@@ -224,8 +224,7 @@ describe('print geometry + MERQO brand', () => {
     expect(h58).toContain('MRQ-00062-9');
     expect(h58).toContain('stroke="#111827"'); // grayscale-safe solid ribbon
     expect(h58).not.toContain('rgb('); // no gradient segment colours
-    expect(h58).toContain('.sign .sig { padding-top: 14mm; }');
-    expect(h58).toContain('Received by (signature & date)');
+    expect(h58).not.toContain('signature'); // thermal: NO signature provision (owner 2026-12-21)
     expect(h58).toContain('A Product Of MERQO Online.');
     expect(h58).not.toMatch(/Zorvian/);
     const h80 = await renderPrintHtml('thermal80', order, items, null, {}, null, null);

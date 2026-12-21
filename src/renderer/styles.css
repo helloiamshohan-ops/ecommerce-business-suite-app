@@ -71,8 +71,8 @@ p { margin: 0 0 10px; }
   border: 2px solid transparent; background-clip: padding-box;
 }
 *::-webkit-scrollbar-corner { background: transparent; }
-.sidebar { scrollbar-color: rgba(246, 211, 101, 0.35) transparent; }
-.sidebar::-webkit-scrollbar-thumb {
+.sidebar .nav { scrollbar-color: rgba(246, 211, 101, 0.35) transparent; }
+.sidebar .nav::-webkit-scrollbar-thumb {
   background: linear-gradient(180deg, rgba(246, 211, 101, 0.55), rgba(201, 138, 27, 0.55));
   border: 2px solid transparent; background-clip: padding-box;
 }
@@ -303,7 +303,10 @@ input[type="checkbox"], input[type="radio"] {
   width: 266px; flex: 0 0 266px; display: flex; flex-direction: column; padding: 22px 16px 16px;
   color: var(--sidebar-text);
   background: radial-gradient(560px 320px at -70px -70px, rgba(232, 179, 60, 0.17), transparent 62%), radial-gradient(420px 300px at 115% 108%, rgba(14, 130, 98, 0.35), transparent 65%), linear-gradient(178deg, var(--emerald-800) 0%, var(--emerald-900) 44%, var(--emerald-950) 100%);
-  border-right: 1px solid rgba(4, 36, 28, 0.9); overflow-y: auto; overflow-x: hidden;
+  border-right: 1px solid rgba(4, 36, 28, 0.9);
+  /* The nav is the sidebar's only scroller; the shell itself never
+     scrolls, so no scrollbar gutter eats into the rail geometry. */
+  overflow: hidden;
 }
 /* Brand */
 .brand { display: flex; align-items: center; gap: 12px; padding: 2px 6px 0; min-width: 0; }
@@ -342,8 +345,9 @@ input[type="checkbox"], input[type="radio"] {
 .nav button {
   position: relative; display: flex; align-items: center; gap: 11px; width: 100%; padding: 8px 11px;
   border: 1px solid transparent; border-radius: 12px; background: transparent; color: var(--sidebar-text);
-  font-size: 14px; font-weight: 600; text-align: left;
-  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  font-size: 14px; font-weight: 600; text-align: left; white-space: nowrap;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease,
+    box-shadow 0.18s ease, transform 0.15s ease, width 0.24s cubic-bezier(0.2, 0.8, 0.3, 1);
 }
 .nav button:hover { background: rgba(255, 255, 255, 0.07); color: #ffffff; }
 .nav button:focus-visible { box-shadow: var(--focus-ring); border-radius: 12px; }
@@ -944,18 +948,23 @@ tbody tr:hover .row-actions, tbody tr:focus-within .row-actions, .row-actions:fo
   .cols3, .form-grid.cols3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .cols4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-/* Icon rail */
+/* Icon rail (narrow windows): same 72px / 44px geometry as the
+   user-collapsed rail so nothing clips at either. */
 @media (max-width: 900px) {
-  .sidebar { width: 78px; flex-basis: 78px; padding: 16px 10px 12px; align-items: center; }
+  .sidebar { width: var(--rail-w); flex-basis: var(--rail-w); padding: 16px 0 12px; align-items: center; }
   .sidebar .brand { padding: 0; justify-content: center; }
   .sidebar .brand-text, .sidebar .side-chip, .nav-group, .nav .lbl, .nav .badge, .side-card .side-biz-text, .side-card .side-meta {
     display: none;
   }
-  .nav { width: 100%; align-items: center; }
-  .nav button { width: auto; padding: 6px; border-radius: 13px; justify-content: center; }
-  .nav button.active { box-shadow: inset 0 -3px 0 var(--gold-500); }
-  .nav-ic { width: 38px; height: 38px; flex-basis: 38px; border-radius: 11px; }
-  .side-card { padding: 8px; display: grid; place-items: center; }
+  .nav { width: 100%; align-items: center; gap: 4px; scrollbar-gutter: stable both-edges; }
+  .nav button { width: 44px; height: 44px; flex: none; padding: 0; border-radius: 14px; justify-content: center; }
+  .nav button.active { box-shadow: inset 0 0 0 1px rgba(246, 211, 101, 0.35); }
+  .nav-ic { width: 30px; height: 30px; flex-basis: 30px; border-radius: 9px; }
+  .side-card { padding: 0; border: none; background: none; box-shadow: none;
+    display: flex; flex-direction: column; align-items: center; }
+  .side-collapse-btn { width: 44px; height: 44px; justify-content: center; padding: 0; border-radius: 14px; }
+  .side-collapse-btn span, .merqo-foot .merqo-lockup-text { display: none; }
+  .merqo-foot { justify-content: center; padding-inline: 0; }
   .content { padding: var(--space-4); }
   .cols2, .cols3, .cols4, .form-grid, .form-grid.cols3 { grid-template-columns: 1fr; }
   .form-grid .span2 { grid-column: span 1; }
@@ -1039,7 +1048,8 @@ tbody tr:hover { box-shadow: inset 3px 0 0 var(--gold-500); }
 
 /* Demo banner — persistent, premium gold/emerald */
 .demo-banner {
-  flex: none; display: flex; align-items: center; gap: 12px;
+  flex: none; align-self: stretch; width: 100%;
+  display: flex; align-items: center; gap: 12px;
   padding: 10px clamp(16px, 2.2vw, 28px);
   background: linear-gradient(90deg, var(--emerald-900), var(--emerald-800) 55%, #7a5a10);
   color: #f3ead2; font-size: 13.5px; line-height: 1.4;
@@ -1205,7 +1215,7 @@ input[type="checkbox"]:focus-visible, input[type="radio"]:focus-visible { box-sh
 .field { align-self: start; }
 .check { min-height: var(--control-h); }
 .page-head .filter-bar { margin-bottom: 0; padding: var(--space-2) var(--space-3); }
-.sidebar, .picker-menu, .menu, .global-results, .palette-list { scrollbar-gutter: stable; overscroll-behavior: contain; }
+.sidebar .nav, .picker-menu, .menu, .global-results, .palette-list { scrollbar-gutter: stable; overscroll-behavior: contain; }
 .brand-mark.has-mark { padding: 0; overflow: hidden; background: none; }
 .brand-mark.has-mark svg { width: 100%; height: 100%; display: block; }
 .about-mark { width: 56px; height: 56px; border-radius: 16px; }
@@ -1262,7 +1272,12 @@ input[type="checkbox"]:focus-visible, input[type="radio"]:focus-visible { box-sh
 
 /* ---- Track D: brand mark / topbar control heights ---- */
 .brand-mark-icon { background: transparent; box-shadow: none; }
-.topbar .search.topbar-search { position: relative; flex: 1 1 360px; min-width: 200px; max-width: 560px; }
+/* Fluid topbar (v1.0.0): breadcrumb left, search absorbs all free
+   width, control cluster pinned to the right edge — no dead void on
+   the right in either sidebar state at any width 1024–1920. */
+.topbar > * { flex: none; }
+.topbar .search.topbar-search { position: relative; flex: 1 1 auto; min-width: 200px; max-width: none; }
+.topbar .lang-switcher { margin-left: auto; }
 .topbar .search .search { max-width: none; width: 100%; }
 .topbar .search input { height: 40px; min-height: 40px; box-sizing: border-box; }
 .topbar .lang-switcher { height: 40px; box-sizing: border-box; }
@@ -1287,15 +1302,8 @@ input[type="checkbox"]:focus-visible, input[type="radio"]:focus-visible { box-sh
 }
 .applied-filter .grow { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* ---- DA-030: density toggle in sidebar (present on every page) ---- */
-.side-density { margin: 12px 6px 0; }
-.side-density .density-toggle {
-  display: flex; width: 100%; border-color: rgba(246, 211, 101, 0.35);
-  background: rgba(4, 36, 28, 0.42);
-}
-.side-density .density-toggle button { flex: 1; color: var(--sidebar-text); padding: 6px 8px; white-space: normal; line-height: 1.3; }
-.side-density .density-ic { color: var(--sidebar-muted); }
-@media (max-width: 900px) { .side-density { display: none; } }
+/* Density toggle: Orders/list pages only (removed from the sidebar —
+   it sat oddly between nav and the user card). */
 
 /* ---- DA-017: real target-width bands 1366 / 1280 / 1024 ---- */
 @media (max-width: 1366px) {
@@ -1566,9 +1574,19 @@ button, input, select, textarea { font-family: inherit; }
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* --- Sidebar: business top, MERQO footer, collapsible rail --- */
-.sidebar { transition: width 0.22s ease, flex-basis 0.22s ease, padding 0.22s ease; }
-.sidebar .nav { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: visible;
+:root { --rail-w: 72px; }
+.sidebar { transition: width 0.24s cubic-bezier(0.2, 0.8, 0.3, 1),
+  flex-basis 0.24s cubic-bezier(0.2, 0.8, 0.3, 1), padding 0.24s cubic-bezier(0.2, 0.8, 0.3, 1); }
+.sidebar .nav { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden;
   scrollbar-width: thin; }
+/* Labels/brand text fade in on expand instead of popping at full width
+   while the rail is still narrow (they remount on toggle). */
+@keyframes rail-label-in { from { opacity: 0; } to { opacity: 1; } }
+.sidebar:not(.collapsed) .nav .lbl, .sidebar:not(.collapsed) .brand-text,
+.sidebar:not(.collapsed) .side-chip, .sidebar:not(.collapsed) .side-biz,
+.sidebar:not(.collapsed) .merqo-foot .merqo-lockup-text {
+  animation: rail-label-in 0.24s ease both;
+}
 .side-card { margin-top: var(--space-3); }
 .side-collapse-btn { display: flex; align-items: center; gap: 8px; width: 100%;
   margin-top: 11px; padding: 8px 10px; border: 1px solid rgba(255, 255, 255, 0.16);
@@ -1587,31 +1605,53 @@ button, input, select, textarea { font-family: inherit; }
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .merqo-foot.collapsed { justify-content: center; padding-inline: 0; }
 
-.sidebar.collapsed { width: 78px; flex-basis: 78px; padding: 18px 10px 14px;
-  align-items: stretch; overflow-x: visible; }
-.sidebar.collapsed .biz-brand { justify-content: center; padding: 0; }
-.sidebar.collapsed .nav { align-items: center; overflow-x: visible; }
-.sidebar.collapsed .nav button { position: relative; width: 52px; justify-content: center;
-  padding: 6px; border-radius: 13px; }
-.sidebar.collapsed .nav button.active { box-shadow: inset 0 -3px 0 var(--gold-500); }
-.sidebar.collapsed .nav-ic { width: 38px; height: 38px; flex-basis: 38px; border-radius: 11px; }
-.nav-group-sep { width: 26px; height: 1px; margin: 8px auto 4px;
-  background: rgba(246, 211, 101, 0.3); }
-.nav-tooltip { position: absolute; left: calc(100% + 12px); top: 50%; z-index: 90;
-  transform: translateY(-50%) translateX(-4px); padding: 6px 11px; border-radius: 9px;
-  background: var(--emerald-950); color: #ffffff; font-size: 12.5px; font-weight: 650;
-  white-space: nowrap; pointer-events: none; opacity: 0;
-  box-shadow: var(--shadow-pop); transition: opacity 0.15s ease, transform 0.15s ease; }
-.sidebar.collapsed .nav button:hover .nav-tooltip,
-.sidebar.collapsed .nav button:focus-visible .nav-tooltip {
-  opacity: 1; transform: translateY(-50%) translateX(0); }
-.sidebar.collapsed .side-card { padding: 8px; }
-.sidebar.collapsed .side-meta { justify-content: center; margin-top: 0; padding-top: 0;
-  border-top: none; }
-.sidebar.collapsed .side-collapse-btn { justify-content: center; padding: 8px 0; }
-@media (min-width: 1700px) {
-  .sidebar.collapsed { width: 84px; flex-basis: 84px; padding: 22px 12px 16px; }
+/* Collapsed rail (v1.0.0 redesign): a fixed 72px rail at every window
+   width, 44px icon buttons centred with clear space on both sides —
+   nothing touches or crosses the rail edges. The nav scrollbar gutter
+   is reserved on BOTH edges so buttons stay optically centred and the
+   thumb never overlaps an icon. */
+.sidebar.collapsed { width: var(--rail-w); flex-basis: var(--rail-w);
+  padding: 16px 0 12px; align-items: center; }
+.sidebar.collapsed .biz-brand { justify-content: center; padding: 0; width: 100%; }
+.sidebar.collapsed .nav { width: 100%; align-items: center; gap: 4px;
+  padding: 10px 0 8px; scrollbar-gutter: stable both-edges; }
+.sidebar.collapsed .nav::-webkit-scrollbar { width: 4px; }
+.sidebar.collapsed .nav::-webkit-scrollbar-thumb { border-width: 1px; }
+.sidebar.collapsed .nav button { width: 44px; height: 44px; flex: none;
+  justify-content: center; padding: 0; border-radius: 14px; }
+.sidebar.collapsed .nav button:hover { background: rgba(255, 255, 255, 0.09);
+  transform: translateY(-1px); }
+.sidebar.collapsed .nav button:active { transform: translateY(0) scale(0.96); }
+.sidebar.collapsed .nav button.active {
+  background: linear-gradient(180deg, rgba(14, 130, 98, 0.55), rgba(11, 107, 79, 0.38));
+  border-color: rgba(246, 211, 101, 0.55);
+  box-shadow: inset 0 0 0 1px rgba(246, 211, 101, 0.35),
+    0 8px 18px -8px rgba(0, 0, 0, 0.75);
 }
+.sidebar.collapsed .nav button.active:hover { transform: none; }
+.sidebar.collapsed .nav-ic { width: 30px; height: 30px; flex-basis: 30px; border-radius: 9px; }
+.nav-group-sep { width: 24px; height: 1px; flex: none; margin: 7px auto 3px;
+  background: linear-gradient(90deg, transparent, rgba(246, 211, 101, 0.45), transparent); }
+/* Rail tooltip: fixed to the viewport (anchored from App.tsx) so the
+   nav's scroll box cannot clip it. */
+@keyframes rail-tip-in {
+  from { opacity: 0; transform: translateY(-50%) translateX(-5px); }
+  to { opacity: 1; transform: translateY(-50%) translateX(0); }
+}
+.nav-tooltip-fixed { position: fixed; left: calc(var(--rail-w) + 10px); z-index: 200;
+  transform: translateY(-50%); padding: 6px 11px; border-radius: 9px;
+  border: 1px solid rgba(246, 211, 101, 0.4);
+  background: var(--emerald-950); color: #ffffff; font-size: 12.5px; font-weight: 650;
+  white-space: nowrap; pointer-events: none; box-shadow: var(--shadow-pop);
+  animation: rail-tip-in 0.15s ease both; }
+.sidebar.collapsed .side-card { padding: 0; border: none; background: none;
+  box-shadow: none; display: flex; flex-direction: column; align-items: center; }
+.sidebar.collapsed .side-meta { justify-content: center; margin: 0 0 10px; padding: 0;
+  border-top: none; }
+.sidebar.collapsed .side-collapse-btn { width: 44px; height: 44px; margin-top: 0;
+  justify-content: center; padding: 0; border-radius: 14px; }
+.sidebar.collapsed .side-collapse-btn:hover { border-color: rgba(246, 211, 101, 0.55); }
+.sidebar.collapsed .merqo-foot { width: 100%; }
 
 /* --- Portal menus (print / columns / picker): never clipped --- */
 .portal-menu { position: fixed; right: auto; z-index: 200; overflow-y: auto;
@@ -1747,7 +1787,6 @@ button, input, select, textarea { font-family: inherit; }
 .brand .about-product-of { display: block; margin-top: 4px; color: var(--muted);
   font-size: 13px; font-weight: 600; letter-spacing: normal; text-transform: none; }
 @media (max-width: 1180px) {
-  .side-density { display: none; }
   .biz-brand .brand-text b { font-size: 16.5px; }
   .merqo-foot .merqo-mark { width: 34px !important; height: 34px !important; }
   .merqo-foot .merqo-lockup-text b { font-size: 15px; }
@@ -1813,3 +1852,21 @@ html[data-motion="off"] .spinner {
   .hover-lift { transition: none; }
   .hover-lift:hover { transform: none; }
 }
+
+.merqo-foot .merqo-lockup-text{overflow:hidden}.merqo-foot .merqo-lockup-text span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;letter-spacing:.08em}
+@media(max-width:1100px){.side-collapse-btn .kbd{display:none}.side-collapse-btn{white-space:nowrap}}
+/* v1.0.1 pass2: business name never truncates in sidebar */
+.biz-brand .brand-text b{white-space:normal;overflow:visible;text-overflow:clip;font-size:18px;line-height:1.15;overflow-wrap:break-word}
+.sidebar .nav button{white-space:normal}
+.sidebar .nav button .nav-label{overflow-wrap:break-word}
+.sidebar .nav button{font-size:13.5px}
+.merqo-foot .merqo-lockup-text span{font-size:9px;letter-spacing:.04em}
+@media(max-width:1100px){.sidebar.collapsed{width:72px;flex-basis:72px}}
+.merqo-foot .merqo-lockup-text span{white-space:normal;overflow:visible;text-overflow:clip;line-height:1.25}
+/* v1.0.1 list scrolling: every list/table internal scroll, visible bar */
+.table-wrap:has(> .scroll-table){max-height:min(64vh,680px)}
+.scroll-table,.table-wrap.scroll-area{scrollbar-width:thin;scrollbar-color:var(--emerald-600) var(--gold-soft)}
+.scroll-table::-webkit-scrollbar,.table-wrap.scroll-area::-webkit-scrollbar{width:10px;height:10px}
+.scroll-table::-webkit-scrollbar-thumb,.table-wrap.scroll-area::-webkit-scrollbar-thumb{background:var(--emerald-600);border-radius:8px;border:2px solid var(--gold-soft)}
+.scroll-table::-webkit-scrollbar-track,.table-wrap.scroll-area::-webkit-scrollbar-track{background:var(--gold-soft);border-radius:8px}
+.scroll-table:focus-visible{outline:2px solid var(--gold-500);outline-offset:-2px}

@@ -193,7 +193,7 @@ export function CrudPage({ entity, title, singular, sub, module, columns, fields
           </div>)
         : (
           <div className="table-wrap" style={loading ? { opacity: 0.55 } : undefined} aria-busy={loading}>
-            <div className="scroll-table" style={{ border: 'none', borderRadius: 0, boxShadow: 'none' }}>
+            <div className="scroll-table" tabIndex={0} style={{ border: 'none', borderRadius: 0, boxShadow: 'none' }}>
             <table className="crud-table">
               <thead><tr>
                 {visibleColumns.map((c) => <th key={c.label} className={c.right ? 'right' : ''}>{c.label}</th>)}

@@ -7,6 +7,13 @@
 //   t('validation.required', {field})    -> "{field} is required" interpolated
 // Unknown keys fall back to English, then to the key itself (never throws,
 // never renders blank). Missing interpolation vars keep their {placeholder}.
+//
+// DIGIT RULE (owner, Track G): BN mode renders Bengali digits (০-৯) for
+// every UI number — money, counts, dates, times, percents, chart axes
+// and BN print. Identifiers stay Latin/Western (ORD-/MRQ- codes, SKU,
+// phone, tracking ID, barcode, coupon code, URLs): formatters only
+// convert values they format as numbers, never identifier strings.
+// EN mode is fully English with Western digits.
 import { en, type TranslationKey } from './en';
 import { bn } from './bn';
 
@@ -18,6 +25,39 @@ export const LANG_STORAGE_KEY = 'zorvian.lang';
 
 export function isLang(v: unknown): v is Lang {
   return v === 'en' || v === 'bn';
+}
+
+// --- Current-language store ----------------------------------------------
+// Formatters without a lang argument (fmtMoney/fmtNum/fmtDate in
+// ../utils, used by ~250 call sites incl. chart axes) must follow the
+// UI language without every call site threading `lang` through. The
+// store lives here (utils imports this module); LanguageProvider
+// (index.tsx) is the only writer, seeding from localStorage on mount
+// and updating synchronously in setLang before the re-render. The
+// initial value also reads localStorage so the first paint (and any
+// formatter call before the provider effect) is already correct.
+function readStoredLang(): Lang {
+  try {
+    if (typeof window === 'undefined') return 'en';
+    const v = window.localStorage.getItem(LANG_STORAGE_KEY);
+    return isLang(v) ? v : 'en';
+  } catch {
+    return 'en';
+  }
+}
+let currentLang: Lang = readStoredLang();
+const langListeners = new Set<() => void>();
+export function getCurrentLang(): Lang {
+  return currentLang;
+}
+export function setCurrentLang(lang: Lang): void {
+  if (!isLang(lang) || lang === currentLang) return;
+  currentLang = lang;
+  for (const fn of [...langListeners]) fn();
+}
+export function subscribeCurrentLang(fn: () => void): () => void {
+  langListeners.add(fn);
+  return () => { langListeners.delete(fn); };
 }
 
 /** Numeric value of a {count} var (accepts fmtNum output "1,001" and
@@ -52,7 +92,7 @@ export function translate(
   const raw = DICTIONARIES[lang]?.[effective] ?? en[effective] ?? key;
   if (!vars) return raw;
   return raw.replace(/\{(\w+)\}/g, (m, name: string) =>
-    vars[name] === undefined ? m : String(vars[name]),
+    vars[name] === undefined ? m : interpolateVar(lang, name, vars[name]),
   );
 }
 
@@ -74,22 +114,86 @@ export function orderStatusLabel(lang: Lang, status: string): string {
 }
 
 // --- Numbers -------------------------------------------------------------
-// Western digits are the default everywhere (money, qty, phone, codes) in
-// both languages — existing fmtMoney/fmtNum in ../utils already do this with
-// en-IN grouping, so they are NOT duplicated here. toBengaliDigits is only
-// for optional display (e.g. a Bengali date line), never for stored values
-// or inputs that get parsed back.
+// BN mode: Bengali digits for every formatted number (money/count/date/
+// percent — see header). EN mode: Western digits. Conversion happens
+// only inside number formatters, so identifier strings (order codes,
+// SKU, phone, tracking) that never pass through them stay Latin.
+// Never convert stored values or inputs that get parsed back — parsing
+// accepts both digit sets via normalizeDigits below.
 const BN_DIGITS = '০১২৩৪৫৬৭৮৯';
 export function toBengaliDigits(v: string | number): string {
   return String(v).replace(/[0-9]/g, (d) => BN_DIGITS[Number(d)]);
 }
 
+/** Digits of an already-formatted numeric string in the UI language.
+ *  Only call on formatter output (money/count/date/percent) — calling
+ *  it on an identifier would corrupt codes/phone/tracking. */
+export function localizeDigits(lang: Lang, v: string | number): string {
+  return lang === 'bn' ? toBengaliDigits(v) : String(v);
+}
+
+function numericValue(n: unknown): number | null {
+  if (n === null || n === undefined || n === '' || typeof n === 'boolean') return null;
+  const v = Number(n);
+  return Number.isFinite(v) ? v : null;
+}
+
+/** Count/quantity with South-Asian grouping; missing data is '—'. */
+export function formatNumberLang(
+  lang: Lang, n: unknown, opts: { decimals?: number } = {},
+): string {
+  const v = numericValue(n);
+  if (v === null) return '—';
+  const grouped = opts.decimals === undefined
+    ? v.toLocaleString('en-IN')
+    : v.toLocaleString('en-IN', {
+        minimumFractionDigits: opts.decimals,
+        maximumFractionDigits: opts.decimals,
+      });
+  return localizeDigits(lang, grouped);
+}
+
+/** Percent from percent-points (12.5 -> "12.5%" / "১২.৫%"); missing is
+ *  '—'. Default precision mirrors the dashboard: whole percent at
+ *  >=10%, one decimal below. Pass { ratio: true } for 0..1 fractions. */
+export function formatPercentLang(
+  lang: Lang, value: unknown,
+  opts: { decimals?: number; ratio?: boolean } = {},
+): string {
+  const v = numericValue(value);
+  if (v === null) return '—';
+  const pct = opts.ratio ? v * 100 : v;
+  const decimals = opts.decimals ?? (Math.abs(pct) >= 10 ? 0 : 1);
+  return localizeDigits(lang, `${pct.toFixed(decimals)}%`);
+}
+
+// Interpolation vars that carry a quantity rather than an identifier.
+// A BN {count}/{pct}/… must show Bengali digits even when the caller
+// pre-formatted it as a Western string ("12.5%", "1,001"); identifier
+// vars ({no}/{id}/{code}/{phone}/{url}/…) are never touched.
+const NUMERIC_VAR_NAMES = new Set([
+  'count', 'pct', 'percent', 'ms', 'size', 'min', 'max', 'width',
+  'height', 'year', 'days', 'qty', 'total', 'amount', 'target',
+]);
+const PURE_NUMBER_RE = /^[+\-−]?\d[\d,]*(\.\d+)?%?$/;
+function interpolateVar(lang: Lang, name: string, value: string | number): string {
+  if (lang !== 'bn') return String(value);
+  if (typeof value === 'number') return toBengaliDigits(value);
+  // Pre-formatted money ("৳1,234.56") and pure-number strings under a
+  // numeric var name convert; anything else (codes, names, queries,
+  // phone, tracking, dates already localised) passes through verbatim.
+  if (/^[+\-−]?৳[\d,]+(\.\d+)?$/.test(value)) return toBengaliDigits(value);
+  if (NUMERIC_VAR_NAMES.has(name) && PURE_NUMBER_RE.test(value.trim())) {
+    return toBengaliDigits(value);
+  }
+  return value;
+}
+
 /**
  * Bengali digits (০-৯) -> Western digits, for parsing user input.
- * AUDIT FINDING: shared/money.parseAmountToPaisa and renderer utils.toPaisa
- * only accept Western digits, so typing ১২৫০ in an amount field fails today.
- * Conversion pass: run amount/qty/phone inputs through normalizeDigits()
- * before parsing (display stays Western digits).
+ * Amount/qty/phone inputs run through normalizeDigits() before parsing,
+ * so typing ১২৫০ works in either UI language; stored values stay
+ * Western-digit strings and only display localises.
  */
 export function normalizeDigits(v: string): string {
   return String(v).replace(/[\u09E6-\u09EF]/g, (d) => String(BN_DIGITS.indexOf(d)));
@@ -201,9 +305,10 @@ function parseDateInput(d: string | number | Date): Date {
 }
 
 /**
- * "21 December 2026" -> "21 ডিসেম্বর 2026" (Western digits, Bengali month).
- * Pass { bengaliDigits: true } for "২১ ডিসেম্বর ২০২৬".
- * Invalid/empty input returns '—' (or the raw string), mirroring fmtDate.
+ * Bengali date line: "২১ ডিসেম্বর ২০২৬" (Bengali month + Bengali digits,
+ * Track G). Pass { bengaliDigits: false } only for a deliberate
+ * Western-digit variant. Invalid/empty input returns '—' (or the raw
+ * string), mirroring fmtDate.
  */
 export function formatDateBn(
   d: string | number | Date | null | undefined,
@@ -214,7 +319,7 @@ export function formatDateBn(
   if (isNaN(dt.getTime())) return String(d);
   const base = `${dt.getDate()} ${BN_MONTHS[dt.getMonth()]} ${dt.getFullYear()}`;
   const out = opts.weekday ? `${BN_WEEKDAYS[dt.getDay()]}, ${base}` : base;
-  return opts.bengaliDigits ? toBengaliDigits(out) : out;
+  return opts.bengaliDigits === false ? out : toBengaliDigits(out);
 }
 
 const EN_MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
@@ -222,12 +327,12 @@ const EN_MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
 
 /** Render a Date with a settings token pattern (DD, D, MMM, MM, M, YYYY).
  *  MMM is the short English month or the full Bengali month name, so
- *  'DD MMM YYYY' reads "21 Dec 2026" / "21 ডিসেম্বর 2026"; numeric
- *  patterns (DD/MM/YYYY etc.) use Western digits in both languages,
- *  matching money/quantity display. */
+ *  'DD MMM YYYY' reads "21 Dec 2026" / "২১ ডিসেম্বর ২০২৬"; numeric
+ *  patterns (DD/MM/YYYY etc.) likewise use Bengali digits in BN mode,
+ *  matching money/quantity display (Track G). */
 export function formatDatePattern(lang: Lang, dt: Date, pattern: string): string {
   const pad = (n: number) => String(n).padStart(2, '0');
-  return pattern.replace(/YYYY|MMM|MM|DD|M|D/g, (tok) => {
+  return localizeDigits(lang, pattern.replace(/YYYY|MMM|MM|DD|M|D/g, (tok) => {
     switch (tok) {
       case 'YYYY': return String(dt.getFullYear());
       case 'MMM': return lang === 'bn' ? BN_MONTHS[dt.getMonth()] : EN_MONTHS_SHORT[dt.getMonth()];
@@ -236,13 +341,13 @@ export function formatDatePattern(lang: Lang, dt: Date, pattern: string): string
       case 'DD': return pad(dt.getDate());
       default: return String(dt.getDate());
     }
-  });
+  }));
 }
 
 /**
  * Language-aware date honouring the Regional date-format setting
- * (DA-011/DA-012): BN month names for 'bn' with the MMM pattern,
- * numeric patterns identical in both languages. Pass
+ * (DA-011/DA-012): BN month names + Bengali digits for 'bn' (every
+ * pattern), English month + Western digits for 'en'. Pass
  * opts.dateFormat to override the stored setting (e.g. previews).
  */
 export function formatDateLang(
@@ -260,7 +365,7 @@ const BN_DAY_PERIODS = (h: number): string =>
   h < 4 ? 'রাত' : h < 12 ? 'সকাল' : h < 16 ? 'দুপুর' : h < 19 ? 'বিকেল' : 'রাত';
 
 /** Language-aware time honouring the 12h/24h setting (DA-011).
- *  12h: "2:05 PM" / "দুপুর 2:05"; 24h: "14:05" in both languages. */
+ *  12h: "2:05 PM" / "দুপুর ২:০৫"; 24h: "14:05" / "১৪:০৫". */
 export function formatTimeLang(
   lang: Lang,
   d: string | number | Date | null | undefined,
@@ -272,11 +377,11 @@ export function formatTimeLang(
   const pad = (n: number) => String(n).padStart(2, '0');
   const h = dt.getHours();
   if ((opts.timeFormat ?? formatSettings.timeFormat) === '24h') {
-    return `${pad(h)}:${pad(dt.getMinutes())}`;
+    return localizeDigits(lang, `${pad(h)}:${pad(dt.getMinutes())}`);
   }
   const h12 = h % 12 === 0 ? 12 : h % 12;
   return lang === 'bn'
-    ? `${BN_DAY_PERIODS(h)} ${h12}:${pad(dt.getMinutes())}`
+    ? `${BN_DAY_PERIODS(h)} ${toBengaliDigits(`${h12}:${pad(dt.getMinutes())}`)}`
     : `${h12}:${pad(dt.getMinutes())} ${h < 12 ? 'AM' : 'PM'}`;
 }
 

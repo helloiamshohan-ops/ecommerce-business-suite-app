@@ -31,7 +31,7 @@ function PrintMenuButton({ onPick }: { onPick: (kind: string) => void }) {
   const btnRef = useRef<HTMLButtonElement>(null);
   return (
     <>
-      <button ref={btnRef} className="btn sm outline" title={t('orders.printTitle')}
+      <button ref={btnRef} className="btn sm outline act-labelled" title={t('orders.printTitle')}
         aria-haspopup="menu" aria-expanded={open}
         onClick={() => setOpen((o) => !o)}><Printer size={15} /> {t('common.print')}</button>
       <PortalMenu anchorRef={btnRef} open={open} onClose={() => setOpen(false)}
@@ -544,17 +544,17 @@ export default function Orders() {
               <button className="btn gold" disabled={locked} title={locked ? t('demo.disabled') : undefined}
                 onClick={() => setForm({ open: true })}><Plus size={16} /> {t('orders.new')}</button>)} /></div>
         : (
-          <div className="table-wrap scroll-area"><table className="orders-table">
+          <div className="table-wrap scroll-area orders-table-wrap"><table className="orders-table">
             <colgroup><col className="col-check" /><col className="col-order" />
               <col className="col-customer" /><col className="col-status" />
               <col className="col-courier" /><col className="col-money" />
               <col className="col-money col-advance" /><col className="col-remaining" />
               <col className="col-actions" /></colgroup>
-            <thead><tr><th><input type="checkbox" style={{ width: 'auto' }}
+            <thead><tr><th className="check-cell"><input type="checkbox" style={{ width: 'auto' }}
                 title={t('orders.selectAllShown')} aria-label={t('orders.selectAllShown')}
                 checked={orders.length > 0 && orders.every((o) => selected.has(o.id))}
-                onChange={(e) => setSelected(e.target.checked ? new Set(orders.map((o) => o.id)) : new Set())} /></th><th>{t('orders.order')}</th><th>{t('orders.customer')}</th><th>{t('common.status')}</th><th>{t('orders.courierTracking')}</th>
-              <th className="right">{t('common.total')}</th><th className="right">{t('orders.advance')}</th><th className="right">{t('orders.remaining')}</th><th></th></tr></thead>
+                onChange={(e) => setSelected(e.target.checked ? new Set(orders.map((o) => o.id)) : new Set())} /></th><th>{t('orders.order')}</th><th>{t('orders.customer')}</th><th>{t('common.status')}</th><th className="courier-head" title={t('orders.courierTracking')}><span className="th-full">{t('orders.courierTracking')}</span><span className="th-short">{t('orders.courier')}</span></th>
+              <th className="right money-head">{t('common.total')}</th><th className="right money-head">{t('orders.advance')}</th><th className="right money-head">{t('orders.remaining')}</th><th className="actions-head"><span className="orders-sr-only">{t('common.actions')}</span></th></tr></thead>
             <tbody>{visibleOrders.map((o) => {
               const total = Number(v(o, 'totalPaisa', 'total_paisa', 'total') ?? 0);
               const advance = Number(v(o, 'advancePaisa', 'advance_paisa') ?? 0);
@@ -564,48 +564,56 @@ export default function Orders() {
               const remaining = Math.max(0, total - paid);
               return (
                 <tr key={o.id}>
-                  <td><input type="checkbox" style={{ width: 'auto' }} checked={selected.has(o.id)}
+                  <td className="check-cell"><input type="checkbox" style={{ width: 'auto' }} checked={selected.has(o.id)}
                     onChange={() => toggle(o.id)} aria-label={t('orders.selectOrder')} /></td>
-                  <td><b className="cell-code">#{orderCode(o)}</b>
-                    <span className="muted small cell-sub nowrap">{formatDateLang(lang, v(o, 'createdAt', 'created_at', 'date'))}
-                      {' · '}{t(channelLabelKey(String(v(o, 'channel') ?? 'other')))}
-                      {v(o, 'packedAt', 'packed_at') ? ` · ${t('orders.packed')}` : ''}</span></td>
-                  <td><div className="row">
+                  <td className="cell-order"><b className="cell-code">#{orderCode(o)}</b>
+                    <span className="muted small cell-sub"><span className="cell-date">{formatDateLang(lang, v(o, 'createdAt', 'created_at', 'date'))}</span><span className="cell-channel"><span className="cell-sep">{' · '}</span>{t(channelLabelKey(String(v(o, 'channel') ?? 'other')))}
+                      {v(o, 'packedAt', 'packed_at') ? <span className="cell-packed">{` · ${t('orders.packed')}`}</span> : null}</span></span>
+                    {(v(o, 'trackingId', 'tracking_id') ?? v(o, 'internalTrackingId', 'internal_tracking_id')) &&
+                      <span className="muted small cell-sub cell-tracking-merged"
+                        title={String(v(o, 'trackingId', 'tracking_id') ?? v(o, 'internalTrackingId', 'internal_tracking_id'))}>
+                        {v(o, 'trackingId', 'tracking_id') ?? v(o, 'internalTrackingId', 'internal_tracking_id')}</span>}</td>
+                  <td className="cell-customer"><div className="row">
                     <span className="avatar" aria-hidden>{initials(String(v(o, 'customerName', 'customer_name') ?? '?'))}</span>
                     <div className="cust-cell">
                       <span className="cell-truncate" title={String(v(o, 'customerName', 'customer_name') ?? '')}>{v(o, 'customerName', 'customer_name') ?? '—'}</span>
-                      <span className="muted small cell-sub nowrap">{v(o, 'phone', 'customerPhone') ?? ''}
+                      <span className="muted small cell-sub cust-sub">{v(o, 'phone', 'customerPhone') ?? ''}
                         {v(o, 'customerRiskFlag', 'customer_risk_flag') &&
                           v(o, 'customerRiskFlag', 'customer_risk_flag') !== 'none' &&
                           <> <RiskBadge risk={{ riskFlag: v(o, 'customerRiskFlag', 'customer_risk_flag') }} /></>}
                       </span></div>
                   </div></td>
-                  <td>{can('orders', 'edit') || locked
+                  <td className="cell-status">{can('orders', 'edit') || locked
                     ? <select value={o.status} data-status={String(o.status ?? '')} aria-label={t('orders.statusLabel')}
-                        disabled={locked} title={locked ? t('demo.disabled') : undefined}
+                        disabled={locked} title={locked ? t('demo.disabled') : statusLabel(lang, o.status)}
                         onChange={(e) => run(async () => {
                           await call('orders.setStatus', { id: o.id, status: e.target.value }); reload();
                         }, t('orders.statusUpdated'))}>
                         {ORDER_STATUSES.map((s) => <option key={s} value={s}>{statusLabel(lang, s)}</option>)}
                       </select>
                     : <StatusBadge status={o.status} />}</td>
-                  <td><span className="cell-truncate" title={String(v(o, 'courierName', 'courier_name') ?? '')}>{v(o, 'courierName', 'courier_name') ?? '—'}</span>
-                    <span className="muted small cell-sub nowrap">{v(o, 'trackingId', 'tracking_id') ?? v(o, 'internalTrackingId', 'internal_tracking_id') ?? ''}</span></td>
-                  <td className="right nowrap money">{fmtMoney(total)}</td>
-                  <td className="right nowrap money muted">{fmtMoney(advance)}</td>
-                  <td className="right nowrap money"><b>{fmtMoney(remaining)}</b></td>
-                  <td className="nowrap right"><div className="orders-actions">
-                    <button className="btn sm outline" title={t('orders.viewDetails')} onClick={() => run(async () =>
-                      setDetail(await call('orders.get', { id: o.id })))}><Eye size={15} /> {t('common.view')}</button>{' '}
-                    {(can('orders', 'edit') || locked) && <button className="icon-btn ghost" disabled={locked}
+                  <td className="cell-courier"><span className="cell-truncate" title={String(v(o, 'courierName', 'courier_name') ?? '')}>{v(o, 'courierName', 'courier_name') ?? '—'}</span>
+                    <span className="muted small cell-sub cell-tracking"
+                      title={String(v(o, 'trackingId', 'tracking_id') ?? v(o, 'internalTrackingId', 'internal_tracking_id') ?? '')}>{v(o, 'trackingId', 'tracking_id') ?? v(o, 'internalTrackingId', 'internal_tracking_id') ?? ''}</span></td>
+                  <td className="right nowrap money money-cell">{fmtMoney(total)}</td>
+                  <td className="right nowrap money money-cell muted">{fmtMoney(advance)}</td>
+                  <td className="right nowrap money money-cell remaining-cell"><b>{fmtMoney(remaining)}</b></td>
+                  <td className="actions-cell"><div className="orders-actions">
+                    <button className="btn sm outline act-labelled" title={t('orders.viewDetails')} onClick={() => run(async () =>
+                      setDetail(await call('orders.get', { id: o.id })))}><Eye size={15} /> {t('common.view')}</button>
+                    {can('orders', 'print') && (
+                      <PrintMenuButton onPick={(kind) => setPrint({ orderId: o.id, kind })} />)}
+                    {(can('orders', 'edit') || locked) && <button className="icon-btn ghost act-icon" disabled={locked}
+                      aria-label={t('common.edit')}
                       title={locked ? t('demo.disabled') : t('common.edit')} onClick={() => run(async () =>
                       setForm({ open: true, order: await call('orders.get', { id: o.id }) }))}><Pencil size={16} /></button>}
-                    {(can('orders', 'create') || locked) && <button className="icon-btn ghost" disabled={locked}
+                    {(can('orders', 'create') || locked) && <button className="icon-btn ghost act-icon" disabled={locked}
+                      aria-label={t('orders.duplicate')}
                       title={locked ? t('demo.disabled') : t('orders.duplicate')}
                       onClick={() => run(async () => { await call('orders.duplicate', { id: o.id }); reload(); }, t('orders.duplicated'))}>
                       <Copy size={16} /></button>}
                     {(can('orders', 'edit') || locked) && (
-                      <button className="icon-btn ghost" disabled={locked}
+                      <button className="icon-btn ghost act-icon" disabled={locked}
                         aria-label={v(o, 'packedAt', 'packed_at') ? t('orders.unpack') : t('orders.pack')}
                         title={locked ? t('demo.disabled')
                           : v(o, 'packedAt', 'packed_at') ? t('orders.unpack') : t('orders.pack')}
@@ -614,10 +622,9 @@ export default function Orders() {
                         }, t('orders.packedToggled'))}>
                         <PackageCheck size={16}
                           color={v(o, 'packedAt', 'packed_at') ? 'var(--accent)' : undefined} /></button>)}
-                    {can('orders', 'print') && (
-                      <PrintMenuButton onPick={(kind) => setPrint({ orderId: o.id, kind })} />)}
                     {(can('orders', 'delete') || locked) && o.status !== 'cancelled' && (
-                      <button className="icon-btn ghost" disabled={locked}
+                      <button className="icon-btn ghost act-icon" disabled={locked}
+                        aria-label={t('orders.cancelOrder')}
                         title={locked ? t('demo.disabled') : t('orders.cancelOrder')} onClick={async () => {
                         if (await confirm(t('orders.cancelConfirm'), t('orders.cancelBody', { no: orderCode(o) }),
                           { danger: true, okLabel: t('orders.cancelOrder') }))
@@ -627,15 +634,15 @@ export default function Orders() {
                 </tr>);
             })}</tbody>
             <tfoot><tr>
-              <td colSpan={5}>{t('orders.shown', { count: orders.length })}</td>
-              <td className="right nowrap money">{fmtMoney(orders.reduce((s, o) => s + Number(v(o, 'totalPaisa', 'total_paisa', 'total') ?? 0), 0))}</td>
-              <td className="right nowrap money">{fmtMoney(orders.reduce((s, o) => s + Number(v(o, 'advancePaisa', 'advance_paisa') ?? 0), 0))}</td>
-              <td className="right nowrap money">{fmtMoney(orders.reduce((s, o) => {
+              <td colSpan={5} className="foot-count">{t('orders.shown', { count: orders.length })}</td>
+              <td className="right nowrap money money-cell">{fmtMoney(orders.reduce((s, o) => s + Number(v(o, 'totalPaisa', 'total_paisa', 'total') ?? 0), 0))}</td>
+              <td className="right nowrap money money-cell">{fmtMoney(orders.reduce((s, o) => s + Number(v(o, 'advancePaisa', 'advance_paisa') ?? 0), 0))}</td>
+              <td className="right nowrap money money-cell remaining-cell">{fmtMoney(orders.reduce((s, o) => {
                 const t = Number(v(o, 'totalPaisa', 'total_paisa', 'total') ?? 0);
                 const a = Number(v(o, 'paidPaisa', 'paid_paisa', 'advancePaisa', 'advance_paisa') ?? 0);
                 return s + Math.max(0, t - a);
               }, 0))}</td>
-              <td />
+              <td className="actions-cell" />
             </tr></tfoot>
           </table></div>
         ))}

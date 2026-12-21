@@ -40,7 +40,7 @@ function createService(): ZorvianService {
 
 function createWindow(): void {
   mainWindow = new BrowserWindow({
-    width: 1400, height: 900, minWidth: 1024, minHeight: 640,
+    width: 1400, height: 900, minWidth: 800, minHeight: 640,
     title: IS_DEMO ? 'MERQO Demo' : 'MERQO e-Commerce Suite',
     autoHideMenuBar: true,
     webPreferences: {

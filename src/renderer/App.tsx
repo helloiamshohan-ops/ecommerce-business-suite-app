@@ -9,7 +9,7 @@ import {
 } from 'lucide-react';
 import { call, getToken, setToken } from './api';
 import { Ctx } from './context';
-import { DensityToggle, ErrorBox, Field, LoadingState, Modal, SearchInput, Spinner, UiProvider, useAction, useUi } from './components/ui';
+import { ErrorBox, Field, LoadingState, Modal, SearchInput, Spinner, UiProvider, useAction, useUi } from './components/ui';
 import { BusinessLogo, MerqoLockup, MerqoMark, businessInitials } from './components/brand';
 import { LanIndicator, useLanStatus } from './components/lan';
 const Dashboard = lazy(() => import('./pages/Dashboard'));
@@ -124,7 +124,7 @@ function BusinessBrand({ logo, name, sub, collapsed }: {
 }) {
   return (
     <div className="brand biz-brand" title={collapsed ? name : undefined}>
-      <BusinessLogo logo={logo} name={name} size={collapsed ? 40 : 46} />
+      <BusinessLogo logo={logo} name={name} size={collapsed ? 42 : 46} />
       {!collapsed && (
         <div className="brand-text">
           <b title={name}>{name}</b>
@@ -137,7 +137,7 @@ function BusinessBrand({ logo, name, sub, collapsed }: {
 function MerqoFooter({ version, collapsed }: { version?: string; collapsed?: boolean }) {
   if (collapsed) return (
     <div className="merqo-foot collapsed" title={`Merqo ES — MERQO E-COMMERCE SUITE${version ? ` ${version}` : ''}`}>
-      <MerqoMark size={34} />
+      <MerqoMark size={36} />
     </div>);
   return (
     <div className="merqo-foot">
@@ -479,6 +479,28 @@ function Shell() {
   useEffect(() => {
     try { localStorage.setItem('merqo.sidebarCollapsed', collapsed ? '1' : '0'); } catch { /* ignore */ }
   }, [collapsed]);
+  // Fluid responsive: auto icon-rail below 1100px effective width
+  // (covers 125/150/175% Windows scaling on laptop panels).
+  const [narrow, setNarrow] = useState(() => window.innerWidth < 1100);
+  useEffect(() => {
+    const on = () => setNarrow(window.innerWidth < 1100);
+    window.addEventListener('resize', on); return () => window.removeEventListener('resize', on);
+  }, []);
+  const rail = collapsed || narrow;
+  /* Collapsed-rail tooltip: rendered position:fixed (see styles.css) so it
+     escapes the nav's scroll box instead of being clipped by it. Anchored
+     to the hovered/focused button's vertical centre. */
+  const [railTip, setRailTip] = useState<{ label: string; top: number } | null>(null);
+  useEffect(() => { if (!collapsed) setRailTip(null); }, [collapsed]);
+  useEffect(() => {
+    const clear = () => setRailTip(null);
+    window.addEventListener('resize', clear);
+    return () => window.removeEventListener('resize', clear);
+  }, []);
+  const showRailTip = (e: React.SyntheticEvent<HTMLButtonElement>, label: string) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    setRailTip({ label, top: r.top + r.height / 2 });
+  };
   const [globalSearch, setGlobalSearch] = useState('');
   // DA-029: only an *applied* search filters page lists. Typing in the
   // topbar/palette must not silently filter the page underneath; applying
@@ -497,6 +519,12 @@ function Shell() {
   const searchRef = useRef<HTMLInputElement>(null);
 
   const demo = Boolean(status?.demo);
+  /* Window title: the page <title> overrides BrowserWindow's title once
+     loaded, so enforce it here too — demo builds read "MERQO Demo", the
+     full app "MERQO e-Commerce Suite" (matches src/main/index.ts). */
+  useEffect(() => {
+    if (status) document.title = demo ? 'MERQO Demo' : 'MERQO e-Commerce Suite';
+  }, [status, demo]);
   const readOnly = Boolean(status?.readOnly || status?.demo);
   const locked = demo || readOnly;
   const logoDataUrl = logoOverride !== undefined ? logoOverride : logoFrom(status);
@@ -647,7 +675,7 @@ function Shell() {
   const active = visibleNav.find((n) => n.key === page) ?? visibleNav[0] ?? NAV[0];
   const ActivePage = active.page;
   const modeLabel = demo ? t('demo.badge') : enumLabel(lang, status.mode);
-  const businessName = demo ? t('demo.business') : nameOf(status.business, t('about.yourBusiness'));
+  const businessName = nameOf(status.business, demo ? 'Nokshi Online Shop' : t('about.yourBusiness')); // purchaser business always; MERQO = software identity only
   const userName = demo ? t('demo.viewer') : nameOf(me, String(me.username ?? t('users.user')));
   const roleName = demo ? t('demo.viewOnly') : v(me, 'roleName') ?? (typeof me.role === 'string' ? me.role : nameOf(me.role, ''));
 
@@ -689,39 +717,51 @@ function Shell() {
 
   return (
     <Ctx.Provider value={ctx}>
-      <div className={`shell${collapsed ? ' sidebar-collapsed' : ''}`}>
-        <aside className={`sidebar${collapsed ? ' collapsed' : ''}`}>
-          <BusinessBrand logo={logoDataUrl} name={businessName} collapsed={collapsed}
-            sub={demo ? `${t('demo.badge')} · ${t('demo.viewOnly')}` : userName} />
-          {!collapsed && (demo
+      <div className={`shell${rail ? ' sidebar-collapsed' : ''}`}>
+        <aside className={`sidebar${rail ? ' collapsed' : ''}`}>
+          {/* Demo is announced once in the sidebar (the pill below) plus the
+              persistent banner — the brand subtitle no longer repeats it. */}
+          <BusinessBrand logo={logoDataUrl} name={businessName} collapsed={rail}
+            sub={demo ? undefined : userName} />
+          {!rail && (demo
             ? <span className="side-chip demo-chip"><Eye size={13} /> {t('demo.badge')} · {t('demo.viewOnly')}</span>
             : <span className="side-chip"><BadgeCheck size={13} /> {t('demo.licensedOffline')}</span>)}
-          <nav className="nav" aria-label={t('app.mainNav')}>
-            {NAV_GROUPS.map((g) => {
+          <nav className="nav" aria-label={t('app.mainNav')}
+            onScroll={() => setRailTip(null)}>
+            {NAV_GROUPS.map((g, gi) => {
               const items = g.items.filter((n) => can(n.module, 'view'));
               if (!items.length) return null;
               return (
                 <div key={g.groupKey} style={{ display: 'contents' }}>
-                  {!collapsed && <div className="nav-group">{t(g.groupKey)}</div>}
-                  {collapsed && <div className="nav-group-sep" aria-hidden="true" />}
+                  {!rail && <div className="nav-group">{t(g.groupKey)}</div>}
+                  {rail && gi > 0 && <div className="nav-group-sep" aria-hidden="true" />}
                   {items.map((n) => (
                     <button key={n.key} className={active.key === n.key ? 'active' : ''}
-                      onClick={() => setPage(n.key)}
-                      title={collapsed ? `${t(n.labelKey)} · ${t(g.groupKey)}` : t(n.labelKey)}
+                      onClick={() => { setRailTip(null); setPage(n.key); }}
+                      title={rail ? undefined : t(n.labelKey)}
                       aria-label={t(n.labelKey)}
-                      aria-current={active.key === n.key ? 'page' : undefined}>
+                      aria-current={active.key === n.key ? 'page' : undefined}
+                      onMouseEnter={rail ? (e) => showRailTip(e, t(n.labelKey)) : undefined}
+                      onMouseLeave={rail ? () => setRailTip(null) : undefined}
+                      onFocus={rail ? (e) => showRailTip(e, t(n.labelKey)) : undefined}
+                      onBlur={rail ? () => setRailTip(null) : undefined}>
                       <span className="nav-ic"><n.icon size={17} /></span>
-                      {!collapsed && <span className="lbl">{t(n.labelKey)}</span>}
-                      {collapsed && <span className="nav-tooltip" role="tooltip">{t(n.labelKey)}</span>}
+                      {!rail && <span className="lbl">{t(n.labelKey)}</span>}
                     </button>
                   ))}
                 </div>
               );
             })}
           </nav>
-          {!collapsed && <div className="side-density"><DensityToggle /></div>}
+          {rail && railTip && (
+            <span className="nav-tooltip-fixed" role="tooltip" style={{ top: railTip.top }}>
+              {railTip.label}
+            </span>)}
+          {/* Density (Comfortable/Compact) lives on the Orders/list pages
+              where it applies; the persisted preference still applies
+              app-wide via documentElement[data-density]. */}
           <div className="side-card">
-            {!collapsed && (
+            {!rail && (
               <div className="side-biz">
                 <span className="avatar gold">{demo ? <Eye size={15} /> : initials(userName)}</span>
                 <div className="side-biz-text grow">
@@ -731,20 +771,20 @@ function Shell() {
               </div>)}
             <div className="side-meta">
               <span className="pill-dot" />
-              {!collapsed && !demo && <span>{t('demo.modeSuffix', { mode: modeLabel })}</span>}
-              {!collapsed && demo && <span>{t('demo.mode')}</span>}
+              {!rail && !demo && <span>{t('demo.modeSuffix', { mode: modeLabel })}</span>}
+              {!rail && demo && <span>{t('demo.mode')}</span>}
             </div>
             <button className="side-collapse-btn"
               onClick={() => setCollapsed((c) => !c)}
-              title={`${collapsed ? t('nav.expand') : t('nav.collapse')} (Ctrl+B)`}
-              aria-label={collapsed ? t('nav.expand') : t('nav.collapse')}
-              aria-expanded={!collapsed}>
-              {collapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
-              {!collapsed && <span>{t('nav.collapse')}</span>}
-              {!collapsed && <span className="kbd side-kbd">Ctrl+B</span>}
+              title={`${rail ? t('nav.expand') : t('nav.collapse')} (Ctrl+B)`}
+              aria-label={rail ? t('nav.expand') : t('nav.collapse')}
+              aria-expanded={!rail}>
+              {rail ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
+              {!rail && <span>{t('nav.collapse')}</span>}
+              {!rail && <span className="kbd side-kbd">Ctrl+B</span>}
             </button>
           </div>
-          <MerqoFooter version={status.version} collapsed={collapsed} />
+          <MerqoFooter version={status.version} collapsed={rail} />
         </aside>
         <div className="main">
           <header className="topbar">

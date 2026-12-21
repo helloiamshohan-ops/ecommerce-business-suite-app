@@ -92,9 +92,11 @@ export function MerqoLockup({ size = 44, dark = false, sub }: {
   );
 }
 
-export const businessInitials = (name: string) =>
-  name.trim().split(/\s+/).slice(0, 2)
-    .map((w) => Array.from(w)[0]?.toUpperCase() ?? '').join('') || 'M';
+export const businessInitials = (name: string) => {
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  const picks = words.length > 1 ? [words[0], words[words.length - 1]] : words;
+  return picks.map((w) => Array.from(w)[0]?.toUpperCase() ?? '').join('') || 'M';
+}; // first+last word: Nokshi Online Shop -> NS
 
 /**
  * Business logo tile: uploaded logo fitted with object-fit:contain on a

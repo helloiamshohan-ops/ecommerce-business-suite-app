@@ -2,14 +2,15 @@ import { useEffect, useState } from 'react';
 import { AlertTriangle, Bell, Building2, CheckCircle2, Boxes, Clock, Copy, DatabaseBackup, Eye, Globe2, HandCoins, ImagePlus, KeyRound, Network, PackageX, RotateCcw, Truck, Wallet, Pencil, Plus, Printer, Save, ShieldCheck, Trash2, Users as UsersIcon } from 'lucide-react';
 import { call } from '../api';
 import { Empty, ErrorBox, Field, Modal, PageHead, SkeletonRows, Spinner, StatusBadge, useAction, useLoad, useUi } from '../components/ui';
-import { BusinessLogo, MerqoLockup } from '../components/brand';
+import { BusinessLogo, MerqoLockup, businessInitials } from '../components/brand';
+import { methodLabel } from './Finance';
 import { lanHostLabel, type LanStatus } from '../components/lan';
 import { useApp } from '../context';
 import { LanguageSwitcher, enumLabel, formatDateLang, formatDateTimeLang, moduleLabel, normalizeDigits, notificationLabel, permActionLabel, useI18n, type Lang, type TranslationKey } from '../i18n';
 import { PERMISSION_ACTIONS, PERMISSION_MODULES, type Row } from '../types';
 import { asRows, fmtMoney, fmtNum, nameOf, normalizePhone, parseNum, setFormatSettings, v } from '../utils';
 
-const initials = (name: string) => name.trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '?';
+const initials = businessInitials;
 
 /* ---------------- Users & Roles ---------------- */
 type PermMap = Record<string, Record<string, boolean>>;
@@ -237,7 +238,7 @@ export function Notifications() {
         <>
           <div className="kpis kpis-4 notif-kpis">
             <div className="kpi"><div className="ic danger"><PackageX size={19} /></div>
-              <div className="val num">{low.length}</div><div className="lbl">{t('notifications.lowOutProducts')}</div></div>
+              <div className="val num">{fmtNum(low.length)}</div><div className="lbl">{t('notifications.lowOutProducts')}</div></div>
             <div className="kpi"><div className="ic info"><Clock size={19} /></div>
               <div className="val money">{fmtMoney(v(data, 'courierPendingPaisa', 'courierPending'))}</div>
               <div className="lbl">{t('couriers.codPending')}</div></div>
@@ -287,7 +288,7 @@ export function Notifications() {
                     <td className="right">{s <= 0
                       ? <span className="badge danger"><span className="pill-dot" /><span className="num">{fmtNum(s)}</span> · {t('status.outOfStock')}</span>
                       : <span className="badge warn"><span className="pill-dot" /><span className="num">{fmtNum(s)}</span></span>}</td>
-                    <td className="right num muted">{v(p, 'minStock', 'min_stock') ?? 0}</td></tr>);
+                    <td className="right num muted">{fmtNum(v(p, 'minStock', 'min_stock') ?? 0)}</td></tr>);
                 })}
                 </tbody></table></div>)}
           </div>
@@ -304,7 +305,7 @@ const LOGO_MAX = 2 * 1024 * 1024;
 function LogoCard({ locked }: { locked: boolean }) {
   const { t } = useI18n();
   const { logoDataUrl, setLogoDataUrl, status, demo } = useApp();
-  const bizName = demo ? t('demo.business') : nameOf(status.business, t('about.yourBusiness'));
+  const bizName = nameOf(status.business, demo ? 'Nokshi Online Shop' : t('about.yourBusiness'));
   const [dims, setDims] = useState<{ w: number; h: number } | null>(null);
   const { toast, confirm } = useUi();
   const { run, busy } = useAction();
@@ -444,7 +445,7 @@ function HealthAudit() {
               products: h.counts?.products ?? 0, orders: h.counts?.orders ?? 0,
               customers: h.counts?.customers ?? 0 })}</span>
         </div>
-        <div className="table-wrap"><table>
+        <div className="table-wrap scroll-table" tabIndex={0}><table>
           <tbody>{(h.checks ?? []).map((c: Row) => (
             <tr key={c.key}>
               <td>{t(`health.${c.key}` as TranslationKey)}</td>
@@ -599,7 +600,7 @@ export function Settings() {
       {!settings.loading && !settings.error && (
         <fieldset disabled={locked && tab !== 'licence' && tab !== 'activity'} className="settings-fieldset">
         <div className="grid cols2 equal-row"
-          style={tab === 'business' ? undefined : { gridTemplateColumns: 'minmax(0, 880px)' }}>
+          style={tab === 'business' ? undefined : { gridTemplateColumns: 'minmax(0, 1fr)' }}>
           {tab === 'business' && (<>
           <LogoCard locked={locked} />
           <div className="card">
@@ -634,8 +635,8 @@ export function Settings() {
                 <select value={get('paymentInfoMethod')}
                   onChange={(e) => set('paymentInfoMethod', e.target.value)}>
                   <option value="">{t('common.none')}</option>
-                  {['bkash', 'nagad', 'rocket', 'upay', 'bank'].map((m) =>
-                    <option key={m} value={m}>{m}</option>)}
+                  {['cash','bank','card','bkash','nagad','rocket','upay','other_mfs'].map((m) =>
+                    <option key={m} value={m}>{methodLabel(lang, m)}</option>)}
                 </select></Field>
               {textField(t('settings.paymentInfoNumber'), 'paymentInfoNumber')}
               {textField(t('settings.paymentInfoName'), 'paymentInfoName')}
@@ -711,7 +712,7 @@ export function Settings() {
                 <span className="kv-v" style={{ minWidth: 0 }}><span className="kbd" style={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{lan.data?.hostUrl ?? status.hostUrl}</span></span></>}
               {lan.data?.clients !== undefined && <>
                 <span className="kv-k">{t('settings.connectedClients')}</span>
-                <span className="kv-v num">{lan.data.clients}</span></>}
+                <span className="kv-v num">{fmtNum(lan.data.clients)}</span></>}
               {lanHostLabel(lan.data as LanStatus | null) && lan.data?.mode === 'client' && <>
                 <span className="kv-k">{t('settings.lanHost')}</span>
                 <span className="kv-v" style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
@@ -871,7 +872,7 @@ export function Settings() {
 export function About() {
   const { t, lang } = useI18n();
   const { status, demo, logoDataUrl } = useApp();
-  const bizName = demo ? t('demo.business') : nameOf(status.business);
+  const bizName = nameOf(status.business, demo ? 'Nokshi Online Shop' : '—');
   return (
     <div>
       <PageHead eyebrow={t('about.eyebrow')} title={t('about.title')} sub={t('about.sub')} />

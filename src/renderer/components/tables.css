@@ -30,7 +30,7 @@
 .filter-bar.orders-filter {
   gap: 8px; padding: 10px 12px; margin-bottom: 12px; row-gap: 8px;
 }
-.filter-bar.orders-filter .search { flex: 0 1 300px; min-width: 200px; max-width: 320px; }
+.filter-bar.orders-filter .search { flex: 1 1 380px; min-width: min(340px, 100%); max-width: 440px; }
 .filter-bar.orders-filter .tabs {
   /* DA-016: wrap to two rows instead of hiding tabs behind a scrollbar. */
   flex: 1 1 420px; flex-wrap: wrap; overflow: visible; min-width: 0;
@@ -42,46 +42,197 @@
 .filter-bar.bulk-bar { gap: 8px; padding: 8px 12px; margin-bottom: 12px; }
 .filter-bar.bulk-bar select { width: auto; }
 
-/* --- Orders table: balanced fixed columns, uniform compact rows --- */
-.table-wrap table.orders-table {
-  table-layout: fixed; width: 100%; min-width: 1060px;
+/* --- Orders table: fits 100% of its container, never scrolls sideways.
+   Column widths are driven by container queries on the table wrapper
+   (not the viewport), so the same window width fits with the sidebar
+   expanded (~260px) or collapsed (~72px): the wrapper is what shrinks.
+   Bands: >=1320 fluid fractions of the space left after the fixed
+   checkbox/actions columns; below that, fixed px columns with the
+   customer column absorbing the remainder (auto in fixed layout).
+   Secondary info yields first at narrow widths: channel stacks under
+   the date <1320, long courier header shortens <1240, actions wrap to
+   two rows (View/Print, then icons) <1000, avatar hides <940, and
+   <860 the courier column merges
+   into the order cell as a tracking line under the date. Money and
+   actions are never hidden or clipped. --- */
+.table-wrap.scroll-area.orders-table-wrap {
+  container-type: inline-size; container-name: orders-table;
+  overflow-x: hidden; overflow-y: auto; max-width: 100%;
 }
-.table-wrap table.orders-table thead th { padding: 10px 12px; }
-.table-wrap table.orders-table tbody td {
-  padding: 8px 12px; line-height: 1.35; vertical-align: middle;
-  overflow: hidden;
+.orders-table-wrap > table.orders-table {
+  table-layout: fixed; width: 100%; min-width: 0; max-width: 100%;
 }
-.table-wrap table.orders-table tfoot td { padding: 10px 12px; }
-[data-density="compact"] .table-wrap table.orders-table tbody td { padding: 5px 12px; }
-.orders-table .col-check { width: 38px; }
-.orders-table .col-order { width: 126px; }
-.orders-table .col-customer { width: 218px; }
-.orders-table .col-status { width: 142px; }
-.orders-table .col-courier { width: 152px; }
-.orders-table .col-money { width: 104px; }
-.orders-table .col-remaining { width: 112px; }
-.orders-table .col-actions { width: 258px; }
+.orders-table-wrap > table.orders-table thead th {
+  padding: 10px 8px; overflow: hidden; text-overflow: ellipsis;
+}
+.orders-table-wrap > table.orders-table tbody td {
+  padding: 8px 8px; line-height: 1.35; vertical-align: middle; overflow: hidden;
+}
+.orders-table-wrap > table.orders-table tfoot td {
+  padding: 10px 8px; overflow: hidden; font-size: 13px;
+}
+[data-density="compact"] .orders-table-wrap > table.orders-table tbody td {
+  padding-top: 5px; padding-bottom: 5px;
+}
+/* No horizontal scroll => no sticky actions column (styles.css s.17):
+   it only cast a shadow over Remaining. Higher specificity wins
+   regardless of stylesheet order. */
+.orders-table-wrap > table.orders-table th:last-child,
+.orders-table-wrap > table.orders-table td:last-child {
+  position: static; box-shadow: none;
+}
+.orders-table-wrap > table.orders-table tbody td.actions-cell {
+  background: transparent; overflow: hidden;
+}
+.orders-table .orders-sr-only {
+  position: absolute; width: 1px; height: 1px; overflow: hidden;
+  clip: rect(0 0 0 0); white-space: nowrap;
+}
+/* Wide band (>=1320 container): % columns beside fixed checkbox/actions
+   (calc() percentages on <col> are treated as auto by Chromium). */
+.orders-table .col-check { width: 36px; }
+.orders-table .col-order { width: 9.2%; }
+.orders-table .col-customer { width: 21.2%; }
+.orders-table .col-status { width: 11%; }
+.orders-table .col-courier { width: 14.4%; }
+.orders-table .col-money { width: 8.1%; }
+.orders-table .col-remaining { width: 8.8%; }
+.orders-table .col-actions { width: 268px; }
+
+.orders-table th.check-cell, .orders-table td.check-cell {
+  padding-left: 2px; padding-right: 2px; text-align: center;
+}
+.orders-table td.cell-order { padding-right: 4px; }
+.orders-table td.cell-customer, .orders-table td.cell-courier { padding-left: 6px; padding-right: 6px; }
+.orders-table td.cell-status { padding-left: 6px; padding-right: 6px; }
+.orders-table th.money-head, .orders-table td.money-cell {
+  padding-left: 4px; padding-right: 8px; text-align: right;
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.orders-table td.actions-cell { padding-left: 2px; padding-right: 8px; }
+.orders-table .foot-count { white-space: nowrap; text-overflow: ellipsis; }
+.orders-table .th-short { display: none; }
+.orders-table .cell-tracking-merged { display: none; }
+.orders-table .cell-tracking { font-size: 11.5px; }
 .orders-table td .row { flex-wrap: nowrap; gap: 9px; min-width: 0; }
 .orders-table .avatar { flex: none; width: 32px; height: 32px; font-size: 11.5px; }
 [data-density="compact"] .orders-table .avatar { width: 27px; height: 27px; }
-.orders-table .cust-cell { min-width: 0; }
-.orders-table td select {
-  width: auto; min-width: 116px; max-width: 100%;
-  padding-top: 6px; padding-bottom: 6px; font-size: 13px;
+.orders-table .cust-cell { flex: 1 1 auto; min-width: 0; }
+.orders-table td.cell-status select {
+  width: 100%; min-width: 0; max-width: 152px;
+  padding: 4px 26px 4px 10px; font-size: 12.5px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .orders-actions {
-  display: flex; gap: 3px; align-items: center; justify-content: flex-end;
+  display: flex; gap: 2px; align-items: center; justify-content: flex-end;
   flex-wrap: nowrap;
 }
-.orders-actions .icon-btn { width: 32px; height: 32px; border-radius: 8px; }
-.orders-actions .btn.sm { padding: 5px 9px; white-space: nowrap; }
-/* Print menu opens upward on the last visible rows so the scroll
-   container does not clip it. */
-.orders-table .menu.menu-up { top: auto; bottom: calc(100% + 7px); }
-@media (max-width: 1420px) {
-  /* DA-015: Advance stays visible; horizontal scroll + sticky actions
-     column (styles.css section 17) keep money/actions reachable. */
-  .table-wrap table.orders-table td select { min-width: 104px; }
+.orders-actions .icon-btn { width: 27px; height: 32px; border-radius: 8px; flex: none; }
+.orders-actions .btn.sm.act-labelled {
+  height: 32px; min-height: 32px; padding: 5px 7px; gap: 4px;
+  font-size: 12px; white-space: nowrap; flex: none;
+  display: inline-flex; align-items: center;
+}
+.orders-actions .btn.sm.act-labelled svg { width: 14px; height: 14px; flex: none; }
+/* Print menu is a body portal (menu.tsx): flips/clamps, never clipped. */
+.orders-table .menu { max-width: min(300px, calc(100vw - 24px)); }
+
+@container orders-table (max-width: 1319px) {
+  /* Channel moves under the date (ellipsis) instead of squeezing it. */
+  .orders-table .cell-date, .orders-table .cell-channel {
+    display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .orders-table .cell-sep { display: none; }
+  .orders-table .col-order { width: 116px; }
+  .orders-table .col-customer { width: auto; }
+  .orders-table .col-status { width: 140px; }
+  .orders-table .col-courier { width: 148px; }
+  .orders-table .col-money { width: 92px; }
+  .orders-table .col-remaining { width: 102px; }
+  .orders-table .col-actions { width: 260px; }
+}
+@container orders-table (max-width: 1239px) {
+  .orders-table .th-full { display: none; }
+  .orders-table .th-short { display: inline; }
+  .orders-table .col-order { width: 112px; }
+  .orders-table .col-status { width: 134px; }
+  .orders-table .col-courier { width: 132px; }
+  .orders-table .col-money { width: 86px; }
+  .orders-table .col-remaining { width: 98px; }
+  .orders-table .col-actions { width: 256px; }
+}
+@container orders-table (max-width: 1149px) {
+  .orders-table .col-order { width: 110px; }
+  .orders-table .col-status { width: 130px; }
+  .orders-table .col-courier { width: 124px; }
+  .orders-table .col-money { width: 80px; }
+  .orders-table .col-remaining { width: 94px; }
+  .orders-table .col-actions { width: 252px; }
+}
+@container orders-table (max-width: 1079px) {
+  .orders-table .col-order { width: 108px; }
+  .orders-table .col-status { width: 124px; }
+  .orders-table .col-courier { width: 116px; }
+  .orders-table .col-money { width: 78px; }
+  .orders-table .col-remaining { width: 96px; }
+  .orders-table .col-actions { width: 250px; }
+  .orders-table td.cell-status select { padding-left: 9px; padding-right: 24px; }
+}
+@container orders-table (max-width: 999px) {
+  /* Actions wrap: View/Print on row one, icons on row two. */
+  .orders-actions { flex-wrap: wrap; row-gap: 3px; }
+  .orders-actions .icon-btn { width: 26px; }
+  .orders-actions .btn.sm.act-labelled { padding: 5px 6px; gap: 3px; font-size: 11.5px; }
+  .orders-actions .btn.sm.act-labelled svg { width: 13px; height: 13px; }
+  .orders-table .col-order { width: 104px; }
+  .orders-table .col-status { width: 134px; }
+  .orders-table .col-courier { width: 114px; }
+  .orders-table .col-money { width: 84px; }
+  .orders-table .col-remaining { width: 92px; }
+  .orders-table .col-actions { width: 150px; }
+}
+@container orders-table (max-width: 939px) {
+  .orders-table .avatar { display: none; }
+  .orders-table .col-order { width: 98px; }
+  .orders-table .col-status { width: 126px; }
+  .orders-table .col-courier { width: 98px; }
+  .orders-table .col-money { width: 78px; }
+  .orders-table .col-remaining { width: 86px; }
+  .orders-table .col-actions { width: 146px; }
+  .orders-table td.cell-status select { font-size: 12px; padding-left: 8px; padding-right: 22px; }
+  .orders-table .cell-tracking { font-size: 11px; }
+  .orders-table-wrap > table.orders-table thead th {
+    font-size: 10.5px; letter-spacing: 0.05em;
+  }
+  .orders-table-wrap > table.orders-table tfoot td { font-size: 12.5px; }
+}
+@container orders-table (max-width: 859px) {
+  /* Courier column merges into the order cell (tracking under date);
+     footer colSpan still aligns money under its columns. */
+  /* Zero-width, not display:none: removing the column from the grid
+     would shift the tfoot colSpan and misalign the money totals. */
+  .orders-table .col-courier { width: 0; }
+  .orders-table th.courier-head, .orders-table td.cell-courier {
+    padding-left: 0; padding-right: 0; visibility: hidden;
+  }
+  .orders-table td.cell-courier > * { display: none; }
+  .orders-table .cell-tracking-merged { display: block; font-size: 11px; }
+  .orders-table .cell-channel { display: none; }
+  .orders-table .cust-sub .badge { display: none; }
+  .orders-table .col-order { width: 106px; }
+  .orders-table .col-status { width: 130px; }
+  .orders-table .col-money { width: 82px; }
+  .orders-table .col-remaining { width: 90px; }
+  .orders-table .col-actions { width: 146px; }
+}
+@container orders-table (max-width: 799px) {
+  .orders-table .col-order { width: 100px; }
+  .orders-table .col-status { width: 122px; }
+  .orders-table .col-money { width: 76px; }
+  .orders-table .col-remaining { width: 84px; }
+  .orders-table .col-actions { width: 142px; }
+  .orders-table td.cell-status select { font-size: 11.5px; padding-left: 8px; padding-right: 21px; }
+  .orders-table .cell-code { font-size: 13px; }
 }
 
 /* Order detail items: bounded scroll inside the modal */
@@ -133,31 +284,30 @@
 /* Crud checkbox fields: label lives inside the check control only. */
 .form-grid .field > label:empty { display: none; }
 
-/* H1: uniform 32px row actions; print menu above sticky actions cell. */
-.orders-actions .btn.sm { height: 32px; min-height: 32px; display: inline-flex; align-items: center; }
-.orders-table .menu { max-width: min(300px, calc(100vw - 24px)); }
+/* H1: uniform 32px row actions (orders sizing above). */
 .crud-table td.nowrap .btn.sm { height: 32px; min-height: 32px; }
 
-/* Wave-2: orders table fits a 1280px window without hiding money
-   columns behind the sticky actions cell. */
-@media (max-width: 1420px) {
-  .orders-table .col-order { width: 112px; }
-  .orders-table .col-customer { width: 184px; }
-  .orders-table .col-status { width: 128px; }
-  .orders-table .col-courier { width: 128px; }
-  .orders-table .col-money { width: 92px; }
-  .orders-table .col-remaining { width: 100px; }
-  .orders-table .col-actions { width: 236px; }
+@container orders-table (max-width: 719px) {
+  /* Below the supported window/sidebar combinations: keep every
+     column and action reachable by squeezing, never by scrolling. */
+  .orders-table .col-order { width: 92px; }
+  .orders-table .col-status { width: 112px; }
+  .orders-table .col-money { width: 68px; }
+  .orders-table .col-remaining { width: 76px; }
+  .orders-table .col-actions { width: 134px; }
+  .orders-table td select { font-size: 11px; padding-left: 7px; padding-right: 19px; }
+  .orders-table .cell-code { font-size: 12.5px; }
 }
-@media (max-width: 1320px) {
-  .orders-table .col-check { width: 34px; }
-  .orders-table .col-order { width: 104px; }
-  .orders-table .col-customer { width: 150px; }
-  .orders-table .col-status { width: 118px; }
-  .orders-table .col-courier { width: 104px; }
-  .orders-table .col-money { width: 84px; }
-  .orders-table .col-remaining { width: 92px; }
-  .orders-table .col-actions { width: 216px; }
-  .table-wrap table.orders-table { min-width: 940px; }
-  .orders-table .avatar { display: none; }
+/* v1.0.1 narrow/scaling: actions icon-only, status never clips */
+@container orders-table-wrap (max-width: 1100px){
+  .orders-table-wrap .row-actions .btn .btn-label{display:none}
+  .orders-table-wrap select{min-width:104px}
+}
+@container orders-table-wrap (max-width: 1100px){
+  .act-labelled{font-size:0;gap:0;padding-inline:8px}
+  .act-labelled svg{width:16px;height:16px}
+}
+@container orders-table-wrap (max-width: 760px){
+  .orders-table-wrap th:nth-child(7),.orders-table-wrap td:nth-child(7){display:none}
+  .orders-table-wrap th{font-size:10px;letter-spacing:.02em}
 }

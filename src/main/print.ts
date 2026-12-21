@@ -2,7 +2,9 @@
 // A4 customer invoice (+compact variant), A4 barcode label sheet.
 // Inline CSS only (offline). Barcode = Code 39 SVG with spec quiet zones,
 // QR = data-URL PNG from the `qrcode` package (main-process safe).
-// Geometry (v0.2.1, re-verified v0.3.0): thermal content is fixed to
+// Geometry (v0.2.1, re-verified v0.3.0; Track D thermal audit): thermal
+// kinds carry NO signature provision (owner rule) — signature space is
+// A4-only. Thermal content is fixed to
 // the printer printable width (58mm paper -> 48mm, 80mm paper -> 72mm)
 // and centred with @page margin 0, so nothing falls in the
 // non-printable edge bands even if the driver/dialog adds its own
@@ -175,8 +177,32 @@ function printOptions(settings: Record<string, unknown>): PrintOptions {
   };
 }
 
+// --- Print digit rule (Track G) ------------------------------------------
+// BN print: Bengali digits (০-৯) for amounts, quantities, counts and
+// dates, Bengali month names. Identifiers stay Latin/Western: order
+// code, invoice no, SKU/barcode, phone, tracking ID, coupon code, and
+// the machine-readable QR payload. EN print is unchanged. CSS geometry
+// numbers are never converted (they are not display text).
+const PRINT_BN_DIGITS = '০১২৩৪৫৬৭৮৯';
+export function printDigits(lang: PrintLang, v: string | number): string {
+  return lang === 'bn'
+    ? String(v).replace(/[0-9]/g, (d) => PRINT_BN_DIGITS[Number(d)])
+    : String(v);
+}
+/** Visible money amount in print digits (formatBDT grouping/decimals
+ *  unchanged; only the digit glyphs localise). */
+export function fmtPrintMoney(lang: PrintLang, paisa: unknown): string {
+  return printDigits(lang, formatBDT(Number(paisa ?? 0)));
+}
+/** Visible count/qty/index in print digits. */
+export function fmtPrintNum(lang: PrintLang, n: unknown): string {
+  const v = Number(n ?? 0);
+  return printDigits(lang, Number.isFinite(v) ? v.toLocaleString('en-IN') : '0');
+}
+
 /** Order date in the configured format (DA-011/DA-012: never raw ISO
- *  unless the user picked YYYY-MM-DD). Month names localise with lang. */
+ *  unless the user picked YYYY-MM-DD). Month names and digits localise
+ *  with lang (BN: "২১ ডিসেম্বর ২০২৬" / "২১/১২/২০২৬"). */
 function formatPrintDate(
   raw: unknown, settings: Record<string, unknown>, lang: PrintLang,
 ): string {
@@ -188,12 +214,14 @@ function formatPrintDate(
        'আগস্ট', 'সেপ্টেম্বর', 'অক্টোবর', 'নভেম্বর', 'ডিসেম্বর']
     : ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep',
        'Oct', 'Nov', 'Dec'];
+  let out: string;
   switch (String(settings.dateFormat ?? 'DD MMM YYYY')) {
-    case 'DD/MM/YYYY': return `${d}/${mo}/${y}`;
-    case 'MM/DD/YYYY': return `${mo}/${d}/${y}`;
-    case 'YYYY-MM-DD': return `${y}-${mo}-${d}`;
-    default: return `${Number(d)} ${months[Number(mo) - 1] ?? mo} ${y}`;
+    case 'DD/MM/YYYY': out = `${d}/${mo}/${y}`; break;
+    case 'MM/DD/YYYY': out = `${mo}/${d}/${y}`; break;
+    case 'YYYY-MM-DD': out = `${y}-${mo}-${d}`; break;
+    default: out = `${Number(d)} ${months[Number(mo) - 1] ?? mo} ${y}`;
   }
+  return printDigits(lang, out);
 }
 
 // Code 39 patterns: 9 elements (bar/space alternating), n=narrow w=wide.
@@ -351,12 +379,12 @@ export async function renderPrintHtml(
     : trackingLen <= 28 ? 1.15 : 1.0;
   const trackingPx = trackingLen <= 16 ? 21 : trackingLen <= 24 ? 19
     : trackingLen <= 34 ? 16 : 14;
-  const itemRows = items.map((it, i) => `<tr><td class="c-num">${i + 1}</td><td class="c-name">${escapeHtml(it.product_name)}</td>` +
-    `<td class="r">${it.qty}</td><td class="r">${formatBDT(it.unit_price_paisa)}</td>` +
-    `<td class="r">${formatBDT(it.discount_paisa)}</td><td class="r">${formatBDT(it.total_paisa)}</td></tr>`).join('');
+  const itemRows = items.map((it, i) => `<tr><td class="c-num">${fmtPrintNum(lang, i + 1)}</td><td class="c-name">${escapeHtml(it.product_name)}</td>` +
+    `<td class="r">${fmtPrintNum(lang, it.qty)}</td><td class="r">${fmtPrintMoney(lang, it.unit_price_paisa)}</td>` +
+    `<td class="r">${fmtPrintMoney(lang, it.discount_paisa)}</td><td class="r">${fmtPrintMoney(lang, it.total_paisa)}</td></tr>`).join('');
   const itemLines = items.map((it) =>
-    `<div class="item"><span class="nm">${escapeHtml(it.product_name)} × ${it.qty}</span>` +
-    `<span class="amt">${formatBDT(it.total_paisa)}</span></div>`).join('');
+    `<div class="item"><span class="nm">${escapeHtml(it.product_name)} × ${fmtPrintNum(lang, it.qty)}</span>` +
+    `<span class="amt">${fmtPrintMoney(lang, it.total_paisa)}</span></div>`).join('');
   const dateStr = escapeHtml(formatPrintDate(order.date, settings, lang));
   const custName = escapeHtml(customer?.name ?? order.customer_name ?? '');
   const addr = escapeHtml(order.address ?? customer?.address ?? '');
@@ -377,10 +405,12 @@ export async function renderPrintHtml(
     // customer and footer blocks (money rows stay label/amount split).
     const font = `${opts.fontSizePx ?? (kind === 'thermal58' ? 11 : 13)}px`;
     const padVMm = opts.marginMm ?? 3;
-    const padHMm = opts.marginMm === null ? 0 : Math.min(opts.marginMm, 6);
+    // 1mm internal safe padding inside the printable width guards against
+    // driver/paper-guide offset; box-sizing keeps body exactly 48/72mm.
+    const padHMm = opts.marginMm === null ? 1 : Math.min(Math.max(opts.marginMm, 1), 6);
     const moneyRow = (label: string, paisa: unknown, bold = false) =>
       `<div class="row${bold ? ' b' : ''}"><span>${label}</span>` +
-      `<span class="amt">${formatBDT(Number(paisa ?? 0))}</span></div>`;
+      `<span class="amt">${fmtPrintMoney(lang, Number(paisa ?? 0))}</span></div>`;
     return `<!DOCTYPE html><html lang="${lang}"><head><meta charset="utf-8"><title>MERQO ${escapeHtml(order.code)}</title><style>
 ${printFontCss()}
 @page { size: ${paperMm}mm 297mm; margin: 0; }
@@ -398,8 +428,10 @@ ${opts.align === 'left' ? '.biz-logo, .brand-mark { margin-left: 0; margin-right
 .big { font-size: 1.35em; line-height: 1.35; font-family: ${PRINT_SERIF_STACK}; }
 .hr { border-top: 1px dashed #000; margin: 1.3mm 0; }
 .row, .item { display: flex; justify-content: space-between; gap: 3mm; }
-.item .nm { flex: 1; min-width: 0; } .amt { white-space: nowrap; }
-.cod { border: 2px solid #000; padding: 1.6mm 1mm; text-align: center;
+.row > span:first-child, .item .nm { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.amt { flex: none; white-space: nowrap; text-align: right; }
+img, svg { max-width: 100%; }
+.cod { border: 2px solid #000; padding: 1.6mm 1mm; text-align: center; overflow-wrap: anywhere;
   font-size: 1.45em; font-weight: bold; line-height: 1.35; margin: 1.6mm 0;
   break-inside: avoid; page-break-inside: avoid; }
 .tracking { text-align: center; break-inside: avoid; page-break-inside: avoid; }
@@ -411,7 +443,7 @@ html[lang="bn"] .tracking .lbl, html[lang="bn"] .track-band .lbl { letter-spacin
 .barcode-block { text-align: center; margin-top: 1.2mm;
   break-inside: avoid; page-break-inside: avoid; }
 .barcode-svg { display: block; width: 100%; height: ${kind === 'thermal58' ? 12 : 13}mm; }
-.barcode-text { font-weight: bold; letter-spacing: 1.5px; margin-top: 1mm; }
+.barcode-text { font-weight: bold; letter-spacing: 1.5px; margin-top: 1mm; overflow-wrap: anywhere; }
 .qr-img { display: block; margin: 2mm auto 0;
   width: ${kind === 'thermal58' ? 20 : 24}mm; height: ${kind === 'thermal58' ? 20 : 24}mm;
   image-rendering: pixelated; }
@@ -420,11 +452,8 @@ html[lang="bn"] .tracking .lbl, html[lang="bn"] .track-band .lbl { letter-spacin
 .brand-mark { display: block; margin: 0 auto 1.5mm; width: 11mm; height: 11mm;
   filter: grayscale(100%) contrast(1.05); }
 .brand-mark-svg { display: block; width: 100%; height: 100%; }
-.sign { margin-top: 3mm; break-inside: avoid; page-break-inside: avoid; }
-.sign .sig { padding-top: 14mm; }
-.sign .line { border-top: 1px solid #000; padding-top: 1.2mm; font-size: 0.85em; }
 .foot { margin-top: 2mm; }
-.gen { text-align: center; font-size: 9px; margin-top: 1mm; }
+.gen { text-align: center; font-size: 9px; margin-top: 1mm; overflow-wrap: anywhere; }
 </style></head><body>
 <div class="biz-head">${logo}<div class="b big">${bizName}</div>${headerText ? `<div>${headerText}</div>` : ''}
 ${business?.phone ? `<div>${escapeHtml(business.phone)}</div>` : ''}</div><div class="hr"></div>
@@ -445,11 +474,10 @@ ${moneyRow(L.grandTotal, order.total_paisa, true)}
 ${moneyRow(L.paid, order.paid_paisa)}
 ${splitPayments.length > 1 ? splitPayments.map((x) =>
   moneyRow(`${W.splitPaid}: ${escapeHtml(methodLabelPrint(x.method))}`, x.amount_paisa)).join('') : ''}
-<div class="cod">${L.codCollect}: ${formatBDT(cod)}</div>
+<div class="cod">${L.codCollect}: ${fmtPrintMoney(lang, cod)}</div>
 ${order.instructions ? `<div><b>${L.instructions}:</b> ${escapeHtml(order.instructions)}</div>` : ''}
 ${order.notes ? `<div><b>${L.note}:</b> ${escapeHtml(order.notes)}</div>` : ''}
 ${displayTracking ? qrImg : `<div class="barcode-block">${barcode}<div class="barcode-text">${escapeHtml(barcodeText)}</div>${qrImg}</div>`}
-<div class="sign"><div class="sig"><div class="line">${L.signReceived}</div></div></div>
 <div class="foot">${footerText}</div>
 <div class="gen">${L.generatedBy}</div></body></html>`;
   }
@@ -468,7 +496,7 @@ ${displayTracking ? qrImg : `<div class="barcode-block">${barcode}<div class="ba
   // collection box (and no Remaining row); the invoice keeps the
   // Remaining row in totals (and no duplicate box).
   const codBox = !isInvoice
-    ? `<div class="cod">${L.codCollectionAmount}: ${formatBDT(cod)}</div>` : '';
+    ? `<div class="cod">${L.codCollectionAmount}: ${fmtPrintMoney(lang, cod)}</div>` : '';
   return `<!DOCTYPE html><html lang="${lang}"><head><meta charset="utf-8"><title>MERQO ${title} ${escapeHtml(order.code)}</title><style>
 ${printFontCss()}
 @page { size: 210mm 297mm; margin: ${pageMarginMm}mm; }
@@ -567,15 +595,15 @@ ${!isInvoice && displayTracking ? `<div class="track-band"><div class="tb-main">
 <tbody>${itemRows}</tbody></table>
 <div class="totals-sign-keep"><div class="totals-wrap"><table class="totals"><colgroup><col style="width:55%"/>
 <col style="width:45%"/></colgroup>
-<tr><td>${L.subtotal}</td><td class="r">${formatBDT(order.subtotal_paisa)}</td></tr>
-<tr><td>${L.discount}</td><td class="r">${formatBDT(-Number(order.discount_paisa ?? 0))}</td></tr>
-${couponDiscount > 0 ? `<tr><td>${W.coupon}${order.coupon_code ? ' (' + escapeHtml(order.coupon_code) + ')' : ''}</td><td class="r">${formatBDT(-couponDiscount)}</td></tr>` : ''}
-<tr><td>${L.deliveryCharge}</td><td class="r">${formatBDT(order.delivery_charge_paisa)}</td></tr>
-<tr class="grand"><td>${L.grandTotal}</td><td class="r">${formatBDT(order.total_paisa)}</td></tr>
-<tr><td>${L.paid}</td><td class="r">${formatBDT(order.paid_paisa)}</td></tr>
+<tr><td>${L.subtotal}</td><td class="r">${fmtPrintMoney(lang, order.subtotal_paisa)}</td></tr>
+<tr><td>${L.discount}</td><td class="r">${fmtPrintMoney(lang, -Number(order.discount_paisa ?? 0))}</td></tr>
+${couponDiscount > 0 ? `<tr><td>${W.coupon}${order.coupon_code ? ' (' + escapeHtml(order.coupon_code) + ')' : ''}</td><td class="r">${fmtPrintMoney(lang, -couponDiscount)}</td></tr>` : ''}
+<tr><td>${L.deliveryCharge}</td><td class="r">${fmtPrintMoney(lang, order.delivery_charge_paisa)}</td></tr>
+<tr class="grand"><td>${L.grandTotal}</td><td class="r">${fmtPrintMoney(lang, order.total_paisa)}</td></tr>
+<tr><td>${L.paid}</td><td class="r">${fmtPrintMoney(lang, order.paid_paisa)}</td></tr>
 ${splitPayments.length > 1 ? splitPayments.map((x) =>
-  `<tr><td>${W.splitPaid}: ${escapeHtml(methodLabelPrint(x.method))}</td><td class="r">${formatBDT(Number(x.amount_paisa))}</td></tr>`).join('') : ''}
-${isInvoice ? `<tr class="remaining"><td>${L.remainingCod}</td><td class="r">${formatBDT(cod)}</td></tr>` : ''}</table>
+  `<tr><td>${W.splitPaid}: ${escapeHtml(methodLabelPrint(x.method))}</td><td class="r">${fmtPrintMoney(lang, Number(x.amount_paisa))}</td></tr>`).join('') : ''}
+${isInvoice ? `<tr class="remaining"><td>${L.remainingCod}</td><td class="r">${fmtPrintMoney(lang, cod)}</td></tr>` : ''}</table>
 ${codBox}</div>
 ${order.instructions ? `<div><b>${L.deliveryInstructions}:</b> ${escapeHtml(order.instructions)}</div>` : ''}
 ${order.notes ? `<div><b>${L.note}:</b> ${escapeHtml(order.notes)}</div>` : ''}
@@ -614,7 +642,7 @@ export function renderBarcodeLabelsHtml(
     const qty = Math.max(1, Math.min(500, Math.floor(Number(item.qty ?? 1)) || 1));
     const code = String(item.barcode || item.sku || item.name || '0');
     const price = item.pricePaisa !== null && item.pricePaisa !== undefined
-      ? `<div class="price">${formatBDT(Number(item.pricePaisa))}</div>` : '';
+      ? `<div class="price">${fmtPrintMoney(lang, Number(item.pricePaisa))}</div>` : '';
     for (let i = 0; i < qty; i++) {
       const logo = logoDataUrl
         ? `<img class="biz-logo" src="${escapeHtml(logoDataUrl)}" alt=""/>`
@@ -798,13 +826,13 @@ export function renderStatementHtml(
   const L = PRINT_LABELS[lang === 'bn' ? 'bn' : 'en'];
   const party = data.party ?? {};
   const rows = data.rows.map((r, i) =>
-    `<tr><td class="c">${i + 1}</td>` +
+    `<tr><td class="c">${fmtPrintNum(lang, i + 1)}</td>` +
     `<td class="nowrap">${escapeHtml(formatPrintDate(r.date, settings, lang))}</td>` +
     `<td>${escapeHtml(r.type.replace(/_/g, ' '))}</td>` +
     `<td>${escapeHtml(r.reference)}</td>` +
-    `<td class="r">${r.debitPaisa ? formatBDT(r.debitPaisa) : '—'}</td>` +
-    `<td class="r">${r.creditPaisa ? formatBDT(r.creditPaisa) : '—'}</td>` +
-    `<td class="r b">${formatBDT(r.balancePaisa)}</td></tr>`).join('');
+    `<td class="r">${r.debitPaisa ? fmtPrintMoney(lang, r.debitPaisa) : '—'}</td>` +
+    `<td class="r">${r.creditPaisa ? fmtPrintMoney(lang, r.creditPaisa) : '—'}</td>` +
+    `<td class="r b">${fmtPrintMoney(lang, r.balancePaisa)}</td></tr>`).join('');
   const body = `
 <div class="kv"><span class="b">${data.kind === 'customer' ? L.customer : W.supplier}:</span>
 ${escapeHtml(party.name ?? '')}${party.phone ? ` · ${L.phone}: ${escapeHtml(party.phone)}` : ''}
@@ -816,12 +844,12 @@ ${party.address ? `<br/>${L.address}: ${escapeHtml(party.address)}` : ''}</div>
 <th>${W.reference}</th><th class="r">${W.debit}</th><th class="r">${W.credit}</th>
 <th class="r">${W.balance}</th></tr></thead>
 <tbody><tr><td></td><td></td><td colspan="2"><b>${W.opening}</b></td>
-<td></td><td></td><td class="r b">${formatBDT(data.openingBalancePaisa)}</td></tr>
+<td></td><td></td><td class="r b">${fmtPrintMoney(lang, data.openingBalancePaisa)}</td></tr>
 ${rows}</tbody></table>
 <table class="totals"><colgroup><col style="width:55%"/><col style="width:45%"/></colgroup>
-<tr><td>${W.debit}</td><td class="r">${formatBDT(data.totalDebitPaisa)}</td></tr>
-<tr><td>${W.credit}</td><td class="r">${formatBDT(data.totalCreditPaisa)}</td></tr>
-<tr class="grand"><td>${W.closing}</td><td class="r">${formatBDT(data.closingBalancePaisa)}</td></tr>
+<tr><td>${W.debit}</td><td class="r">${fmtPrintMoney(lang, data.totalDebitPaisa)}</td></tr>
+<tr><td>${W.credit}</td><td class="r">${fmtPrintMoney(lang, data.totalCreditPaisa)}</td></tr>
+<tr class="grand"><td>${W.closing}</td><td class="r">${fmtPrintMoney(lang, data.closingBalancePaisa)}</td></tr>
 </table>`;
   return a4Shell({ title: W.statement, lang, business, settings,
     metaHtml: `<div>${escapeHtml(formatPrintDate(data.from, settings, lang))} – ${escapeHtml(formatPrintDate(data.to, settings, lang))}</div>`,
@@ -843,11 +871,11 @@ export function renderPickDispatchHtml(
     new Date().toISOString().slice(0, 10), settings, lang));
   if (kind === 'a4-picklist') {
     const rows = data.pickRows.map((r, i) =>
-      `<tr><td class="c">${i + 1}</td><td>${escapeHtml(r.product_name)}</td>` +
+      `<tr><td class="c">${fmtPrintNum(lang, i + 1)}</td><td>${escapeHtml(r.product_name)}</td>` +
       `<td>${escapeHtml(r.sku ?? '')}</td><td>${escapeHtml(r.barcode ?? '')}</td>` +
-      `<td class="r b">${Number(r.qty)}</td><td class="c">${W.tick}</td></tr>`).join('');
+      `<td class="r b">${fmtPrintNum(lang, r.qty)}</td><td class="c">${W.tick}</td></tr>`).join('');
     const body = `
-<div class="kv">${W.orders}: <b>${data.orders.length}</b> · ${dateStr}</div>
+<div class="kv">${W.orders}: <b>${fmtPrintNum(lang, data.orders.length)}</b> · ${dateStr}</div>
 <table class="items"><colgroup><col style="width:5%"/><col style="width:41%"/>
 <col style="width:16%"/><col style="width:20%"/><col style="width:10%"/>
 <col style="width:8%"/></colgroup>
@@ -859,13 +887,13 @@ export function renderPickDispatchHtml(
       signLabels: [W.preparedBy, W.checkedBy] });
   }
   const rows = data.orders.map((o, i) =>
-    `<tr><td class="c">${i + 1}</td><td><b>${escapeHtml(o.code)}</b></td>` +
+    `<tr><td class="c">${fmtPrintNum(lang, i + 1)}</td><td><b>${escapeHtml(o.code)}</b></td>` +
     `<td>${escapeHtml(o.customer_name ?? '')}<br/>${escapeHtml(o.phone ?? '')}</td>` +
     `<td>${escapeHtml(o.address ?? '')}</td>` +
     `<td>${escapeHtml(o.courier_name ?? '')}<br/><b>${escapeHtml(o.tracking_id ?? o.internal_tracking_id ?? '')}</b></td>` +
-    `<td class="r b">${formatBDT(Number(o.cod_paisa ?? 0))}</td></tr>`).join('');
+    `<td class="r b">${fmtPrintMoney(lang, Number(o.cod_paisa ?? 0))}</td></tr>`).join('');
   const body = `
-<div class="kv">${W.parcels}: <b>${data.orders.length}</b> · ${dateStr}</div>
+<div class="kv">${W.parcels}: <b>${fmtPrintNum(lang, data.orders.length)}</b> · ${dateStr}</div>
 <table class="items"><colgroup><col style="width:5%"/><col style="width:13%"/>
 <col style="width:22%"/><col style="width:28%"/><col style="width:18%"/>
 <col style="width:14%"/></colgroup>
@@ -874,7 +902,7 @@ export function renderPickDispatchHtml(
 <th class="r">${L.codCollect}</th></tr></thead>
 <tbody>${rows}</tbody></table>
 <table class="totals"><colgroup><col style="width:55%"/><col style="width:45%"/></colgroup>
-<tr class="grand"><td>${W.codTotal}</td><td class="r">${formatBDT(data.codTotalPaisa)}</td></tr>
+<tr class="grand"><td>${W.codTotal}</td><td class="r">${fmtPrintMoney(lang, data.codTotalPaisa)}</td></tr>
 </table>`;
   return a4Shell({ title: W.dispatch, lang, business, settings,
     metaHtml: `<div>${dateStr}</div>`, bodyHtml: body,
@@ -896,22 +924,22 @@ export function renderDayEndHtml(
   const channels = (Array.isArray(summary.salesByChannel)
     ? summary.salesByChannel as Row[] : [])
     .map((r) => `<tr><td>${escapeHtml(r.channel)}</td>` +
-      `<td class="r">${Number(r.orders)}</td>` +
-      `<td class="r">${formatBDT(Number(r.revenuePaisa ?? r.revenue_paisa ?? 0))}</td></tr>`)
+      `<td class="r">${fmtPrintNum(lang, r.orders)}</td>` +
+      `<td class="r">${fmtPrintMoney(lang, Number(r.revenuePaisa ?? r.revenue_paisa ?? 0))}</td></tr>`)
     .join('');
   const methods = (Array.isArray(summary.paymentsByMethod)
     ? summary.paymentsByMethod as Row[] : [])
     .map((r) => `<tr><td>${escapeHtml(r.method)}</td>` +
-      `<td class="r">${formatBDT(Number(r.inPaisa ?? r.in_paisa ?? 0))}</td>` +
-      `<td class="r">${formatBDT(Number(r.outPaisa ?? r.out_paisa ?? 0))}</td></tr>`)
+      `<td class="r">${fmtPrintMoney(lang, Number(r.inPaisa ?? r.in_paisa ?? 0))}</td>` +
+      `<td class="r">${fmtPrintMoney(lang, Number(r.outPaisa ?? r.out_paisa ?? 0))}</td></tr>`)
     .join('');
   const money = (label: string, value: unknown, grand = false) =>
     `<tr${grand ? ' class="grand"' : ''}><td>${label}</td>` +
-    `<td class="r">${formatBDT(Number(value ?? 0))}</td></tr>`;
+    `<td class="r">${fmtPrintMoney(lang, Number(value ?? 0))}</td></tr>`;
   const body = `
-<div class="kv">${L.date}: <b>${dateStr}</b> · ${W.delivered}: <b>${Number(summary.deliveredOrders ?? 0)}</b>
-· ${W.returned}: <b>${Number(summary.returnedOrders ?? 0)}</b>
-· ${W.posSales}: <b>${Number(summary.posSales ?? 0)}</b></div>
+<div class="kv">${L.date}: <b>${dateStr}</b> · ${W.delivered}: <b>${fmtPrintNum(lang, summary.deliveredOrders ?? 0)}</b>
+· ${W.returned}: <b>${fmtPrintNum(lang, summary.returnedOrders ?? 0)}</b>
+· ${W.posSales}: <b>${fmtPrintNum(lang, summary.posSales ?? 0)}</b></div>
 <h3>${W.channel}</h3>
 <table class="items"><thead><tr><th>${W.channel}</th><th class="r">${W.orders}</th>
 <th class="r">${W.revenue}</th></tr></thead><tbody>${channels}</tbody></table>
@@ -939,10 +967,10 @@ ${variance !== undefined && variance !== null ? money(W.variance, variance, true
   const bizName = escapeHtml(business?.name ?? 'Merqo ES');
   const line = (label: string, value: unknown, bold = false) =>
     `<div class="row${bold ? ' b' : ''}"><span>${label}</span>` +
-    `<span class="amt">${formatBDT(Number(value ?? 0))}</span></div>`;
+    `<span class="amt">${fmtPrintMoney(lang, Number(value ?? 0))}</span></div>`;
   const channelLines = (Array.isArray(summary.salesByChannel)
     ? summary.salesByChannel as Row[] : [])
-    .map((r) => line(`${escapeHtml(r.channel)} (${Number(r.orders)})`,
+    .map((r) => line(`${escapeHtml(r.channel)} (${fmtPrintNum(lang, r.orders)})`,
       r.revenuePaisa ?? r.revenue_paisa)).join('');
   const methodLines = (Array.isArray(summary.paymentsByMethod)
     ? summary.paymentsByMethod as Row[] : [])
@@ -952,18 +980,18 @@ ${variance !== undefined && variance !== null ? money(W.variance, variance, true
   return `<!DOCTYPE html><html lang="${lang}"><head><meta charset="utf-8"><title>MERQO ${W.zReport}</title><style>
 ${printFontCss()}
 @page { size: 80mm 297mm; margin: 0; }
-* { box-sizing: border-box; }
-body { font-family: ${PRINT_FONT_STACK}; line-height: 1.5; font-size: 13px; color: #000; margin: 0 auto; width: 72mm; padding: 3mm 0; overflow-wrap: anywhere; }
-@media screen { body { width: 80mm; padding: 3mm 4mm; box-shadow: 0 0 0 1px #ccc; background: #fff; } }
+* { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+body { font-family: ${PRINT_FONT_STACK}; line-height: 1.5; font-size: 13px; color: #000; margin: 0 auto; width: 72mm; padding: 3mm 1mm; overflow-wrap: anywhere; }
+@media screen { body { width: 80mm; padding: 3mm 5mm; box-shadow: 0 0 0 1px #ccc; background: #fff; } }
 .c { text-align: center; } .b { font-weight: bold; }
 .big { font-size: 1.3em; font-family: ${PRINT_SERIF_STACK}; }
 .hr { border-top: 1px dashed #000; margin: 1.3mm 0; }
 .row { display: flex; justify-content: space-between; gap: 3mm; }
-.amt { white-space: nowrap; }
+.row > span:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.amt { flex: none; white-space: nowrap; text-align: right; }
+img, svg { max-width: 100%; }
 .brand-mark { display: block; margin: 0 auto 1.5mm; width: 11mm; height: 11mm; filter: grayscale(100%) contrast(1.05); }
 .brand-mark-svg { display: block; width: 100%; height: 100%; }
-.sign .sig { padding-top: 20mm; }
-.sign .line { border-top: 1px solid #000; padding-top: 1.2mm; font-size: 0.85em; }
 .gen { text-align: center; font-size: 9px; margin-top: 2mm; }
 </style></head><body>
 <div class="c"><span class="brand-mark">${brandMarkSvg('', 'mono')}</span>
@@ -978,7 +1006,6 @@ ${line(W.netCash, summary.netCashMovementPaisa, true)}
 ${counted !== undefined && counted !== null ? line(W.expectedCash, expected) : ''}
 ${counted !== undefined && counted !== null ? line(W.countedCash, counted) : ''}
 ${variance !== undefined && variance !== null ? line(W.variance, variance, true) : ''}
-<div class="sign"><div class="sig"><div class="line">${W.checkedBy}</div></div></div>
 <div class="gen">${L.generatedBy}</div></body></html>`;
 }
 
@@ -989,11 +1016,11 @@ export function renderPurchaseOrderHtml(
   const W = wave2Labels(lang);
   const L = PRINT_LABELS[lang === 'bn' ? 'bn' : 'en'];
   const rows = items.map((it, i) =>
-    `<tr><td class="c">${i + 1}</td><td>${escapeHtml(it.product_name)}</td>` +
-    `<td class="r">${Number(it.qty)}</td>` +
-    `<td class="r">${Number(it.received_qty ?? 0)}</td>` +
-    `<td class="r">${formatBDT(Number(it.unit_cost_paisa))}</td>` +
-    `<td class="r">${formatBDT(Number(it.total_paisa))}</td></tr>`).join('');
+    `<tr><td class="c">${fmtPrintNum(lang, i + 1)}</td><td>${escapeHtml(it.product_name)}</td>` +
+    `<td class="r">${fmtPrintNum(lang, it.qty)}</td>` +
+    `<td class="r">${fmtPrintNum(lang, it.received_qty ?? 0)}</td>` +
+    `<td class="r">${fmtPrintMoney(lang, Number(it.unit_cost_paisa))}</td>` +
+    `<td class="r">${fmtPrintMoney(lang, Number(it.total_paisa))}</td></tr>`).join('');
   const body = `
 <div class="kv"><span class="b">${W.supplier}:</span> ${escapeHtml(purchase.supplier_name ?? '—')}
 ${purchase.reference ? `<br/>${W.reference}: ${escapeHtml(purchase.reference)}` : ''}
@@ -1006,9 +1033,9 @@ ${purchase.expected_at ? `<br/>${W.expected}: ${escapeHtml(formatPrintDate(purch
 <th class="r">${W.received}</th><th class="r">${L.unitPrice}</th>
 <th class="r">${L.total}</th></tr></thead><tbody>${rows}</tbody></table>
 <table class="totals"><colgroup><col style="width:55%"/><col style="width:45%"/></colgroup>
-<tr><td>${L.subtotal}</td><td class="r">${formatBDT(Number(purchase.subtotal_paisa))}</td></tr>
-<tr><td>${L.discount}</td><td class="r">${formatBDT(-Number(purchase.discount_paisa ?? 0))}</td></tr>
-<tr class="grand"><td>${L.grandTotal}</td><td class="r">${formatBDT(Number(purchase.total_paisa))}</td></tr>
+<tr><td>${L.subtotal}</td><td class="r">${fmtPrintMoney(lang, Number(purchase.subtotal_paisa))}</td></tr>
+<tr><td>${L.discount}</td><td class="r">${fmtPrintMoney(lang, -Number(purchase.discount_paisa ?? 0))}</td></tr>
+<tr class="grand"><td>${L.grandTotal}</td><td class="r">${fmtPrintMoney(lang, Number(purchase.total_paisa))}</td></tr>
 </table>`;
   return a4Shell({ title: W.purchaseOrder, lang, business, settings,
     metaHtml: `<div>${escapeHtml(formatPrintDate(purchase.date, settings, lang))}</div>`,

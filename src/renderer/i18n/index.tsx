@@ -8,9 +8,15 @@
 //   2. In any component:  const { lang, setLang, t } = useI18n();
 //      t('nav.orders'), t('validation.required', { field: t('orders.customer') })
 //   3. Drop <LanguageSwitcher /> into Settings / topbar / login screen.
-//   4. Dates: formatDateLang(lang, value) from './i18n/translate' instead of
-//      fmtDate when the label should follow the UI language. Money/numbers:
-//      keep fmtMoney/fmtNum (Western digits in both languages by design).
+//   4. Numbers (Track G digit rule): BN mode = Bengali digits (০-৯) for
+//      ALL UI numbers/money/dates/counts/percents/chart axes/BN print,
+//      Bengali month names; identifiers (ORD-/MRQ-/SKU/phone/tracking)
+//      stay Latin. EN = English + Western digits. fmtMoney/fmtNum/
+//      fmtDate/fmtPercent (../utils) follow the current language
+//      automatically via the store in translate.ts — no lang argument
+//      needed at call sites. Never render a raw number/toFixed()/
+//      toLocaleString() directly; use fmtNum/fmtPercent (or the bound
+//      num/pct from useI18n) so BN digits apply.
 //
 // PERSISTENCE / LIMITATION: localStorage 'zorvian.lang', per device + per
 // Windows user profile, default 'en'. The settings table cannot hold this
@@ -29,7 +35,8 @@ import {
   type ReactNode,
 } from 'react';
 import {
-  isLang, translate, LANG_STORAGE_KEY,
+  isLang, translate, LANG_STORAGE_KEY, setCurrentLang,
+  formatNumberLang, formatPercentLang,
   getFormatSettings, subscribeFormatSettings,
   type FormatSettings, type Lang, type TranslationKey,
 } from './translate';
@@ -42,6 +49,8 @@ export {
   translate, plural, pluralCategory, formatDateBn, formatDateLang,
   formatDateTimeLang, formatTimeLang, formatDatePattern,
   formatPrintDate, formatPrintDateTime, dateInputLang, dateInputProps,
+  formatNumberLang, formatPercentLang, localizeDigits,
+  getCurrentLang, setCurrentLang, subscribeCurrentLang,
   orderStatusLabel,
   statusLabel, paymentMethodLabel, moduleLabel, permActionLabel, enumLabel,
   columnLabel, pnlItemLabel, notificationLabel,
@@ -55,6 +64,10 @@ export interface I18n {
   lang: Lang;
   setLang: (lang: Lang) => void;
   t: (key: TranslationKey, vars?: Record<string, string | number>) => string;
+  /** Count/quantity in UI digits (BN ১,০০১ / EN 1,001); missing = '—'. */
+  num: (n: unknown) => string;
+  /** Percent in UI digits (BN ১২.৫% / EN 12.5%); missing = '—'. */
+  pct: (value: unknown, opts?: { decimals?: number; ratio?: boolean }) => string;
   /** Regional date/time/decimal settings; changes re-render consumers
    *  so fmtMoney/fmtDate output follows Settings immediately (DA-011). */
   format: FormatSettings;
@@ -64,6 +77,8 @@ const Ctx = createContext<I18n>({
   lang: 'en',
   setLang: () => {},
   t: (key, vars) => translate('en', key, vars),
+  num: (n) => formatNumberLang('en', n),
+  pct: (value, opts) => formatPercentLang('en', value, opts),
   format: getFormatSettings(),
 });
 
@@ -77,9 +92,16 @@ function readStoredLang(): Lang {
 }
 
 export function LanguageProvider({ children }: { children: ReactNode }) {
-  const [lang, setLangState] = useState<Lang>(readStoredLang);
+  const [lang, setLangState] = useState<Lang>(() => {
+    const stored = readStoredLang();
+    setCurrentLang(stored); // fmt* correct from the first paint
+    return stored;
+  });
 
   const setLang = useCallback((next: Lang) => {
+    // Sync the formatter store BEFORE the re-render so fmtMoney/fmtNum/
+    // fmtDate output in that same pass already uses the new digits.
+    setCurrentLang(next);
     setLangState(next);
     try { window.localStorage.setItem(LANG_STORAGE_KEY, next); } catch { /* private mode */ }
   }, []);
@@ -101,6 +123,8 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
     lang,
     setLang,
     t: (key, vars) => translate(lang, key, vars),
+    num: (n) => formatNumberLang(lang, n),
+    pct: (v, opts) => formatPercentLang(lang, v, opts),
     format,
   }), [lang, setLang, format]);
 

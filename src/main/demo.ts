@@ -29,7 +29,7 @@ import type { OrderStatus } from '../shared/types';
 // accounts + transactions, expanded income categories, display-text notes.
 // v5: MERQO rebrand — demo orders carry MRQ-… internal tracking IDs
 // (sample business itself unchanged: Nokshi Online Shop).
-export const DEMO_SEED_VERSION = 7;
+export const DEMO_SEED_VERSION = 8; // v8: business identity Nokshi Online Shop display fix, reseed
 export const DEMO_VIEWER_USERNAME = 'demo';
 
 // ---------------------------------------------------------------------------

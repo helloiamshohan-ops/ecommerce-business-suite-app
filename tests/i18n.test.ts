@@ -91,8 +91,8 @@ describe('translate()', () => {
 });
 
 describe('Bengali dates / digits', () => {
-  it('formatDateBn uses Bengali month names, Western digits by default', () => {
-    expect(formatDateBn('2026-12-21')).toMatch(/ডিসেম্বর 2026/);
+  it('formatDateBn uses Bengali month names and Bengali digits by default', () => {
+    expect(formatDateBn('2026-12-21')).toMatch(/২১ ডিসেম্বর ২০২৬/);
     expect(formatDateBn('2026-01-05')).toMatch(/জানুয়ারি/);
     expect(formatDateBn('2026-12-21', { bengaliDigits: true })).toMatch(/২০২৬/);
     expect(formatDateBn(null)).toBe('—');

@@ -8,7 +8,7 @@ import { Empty, ErrorBox, Field, Modal, PageHead, SearchInput, Spinner, StatusBa
 import { useApp } from '../context';
 import { enumLabel, formatDateLang, statusLabel, useI18n } from '../i18n';
 import type { Row } from '../types';
-import { asRows, fmtMoney, nameOf, parseQty, toPaisa, v } from '../utils';
+import { asRows, fmtMoney, fmtNum, nameOf, parseQty, toPaisa, v } from '../utils';
 import { PrintModal } from './Wave2';
 import { PURCHASE_STATUSES } from '../types';
 
@@ -240,12 +240,12 @@ export function Purchases() {
                     .filter((x: Row) => x.qty > 0) });
                 setReceiveFor(null); reload();
               }, t('purchases.received'))}>{t('purchases.receive')}</button></>}>
-          <div className="table-wrap"><table>
+          <div className="table-wrap scroll-table" tabIndex={0}><table>
             <thead><tr><th>{t('products.product')}</th><th className="right">{t('purchases.ordered')}</th>
               <th className="right">{t('purchases.receivedSoFar')}</th><th className="right">{t('purchases.receiveNow')}</th></tr></thead>
             <tbody>{(receiveFor.items ?? []).map((it: Row) => (
               <tr key={it.id}><td>{it.product_name ?? it.productName ?? it.name ?? '—'}</td>
-                <td className="right">{it.qty}</td>
+                <td className="right">{fmtNum(it.qty)}</td>
                 <td className="right">{it.received_qty ?? it.receivedQty ?? 0}</td>
                 <td className="right" style={{ width: 110 }}>
                   <input type="text" inputMode="numeric" value={receiveLines[it.id] ?? ''}
@@ -326,14 +326,14 @@ export function Couriers() {
           <div className="val money">{fmtMoney(pendingCod)}</div><div className="lbl">{t('dashboard.codPending')}</div>
           <div className="stat-delta">{t('couriers.codPendingHint')}</div></div>
         <div className="kpi"><div className="ic info"><Truck size={19} /></div>
-          <div className="val num">{shipRows.length}</div><div className="lbl">{t('couriers.shipmentsShown')}</div>
+          <div className="val num">{fmtNum(shipRows.length)}</div><div className="lbl">{t('couriers.shipmentsShown')}</div>
           <div className="stat-delta">{t('couriers.shipmentsTab')}</div></div>
         <div className="kpi"><div className="ic"><PackageCheck size={19} /></div>
-          <div className="val num">{shipRows.filter((s) => /delivered/i.test(String(s.status ?? ''))).length}</div>
+          <div className="val num">{fmtNum(shipRows.filter((s) => /delivered/i.test(String(s.status ?? ''))).length)}</div>
           <div className="lbl">{t('status.delivered')}</div>
           <div className="stat-delta">{t('couriers.settlementsTab')}</div></div>
         <div className="kpi"><div className="ic danger"><RotateCcw size={19} /></div>
-          <div className="val num">{shipRows.filter((s) => /returned|failed/i.test(String(s.status ?? ''))).length}</div>
+          <div className="val num">{fmtNum(shipRows.filter((s) => /returned|failed/i.test(String(s.status ?? ''))).length)}</div>
           <div className="lbl">{t('couriers.returnedFailed')}</div>
           <div className="stat-delta">{t('status.returned')}</div></div>
       </div>

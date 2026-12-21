@@ -7,7 +7,7 @@ import { columnLabel, enumLabel, formatDateLang, pnlItemLabel, statusLabel, useI
 import { EntityPicker } from '../components/picker';
 import { MethodBadge, expenseCatLabel, humanNote, methodLabel } from './Finance';
 import type { Row } from '../types';
-import { asRows, daysAgoISO, downloadText, fmtMoney, nameOf, parseQty, rowsToCsv, todayISO, toPaisa, v } from '../utils';
+import { asRows, daysAgoISO, downloadText, fmtMoney, fmtNum, nameOf, parseQty, rowsToCsv, todayISO, toPaisa, v } from '../utils';
 
 /* ---------------- Returns ---------------- */
 interface RLine { productId: string; qty: string }
@@ -234,6 +234,7 @@ export function Reports() {
     : /category/i.test(c) && val ? expenseCatLabel(lang, val)
     : /date|_at$/i.test(c) && val ? formatDateLang(lang, val)
     : /(_id$|^id$)/i.test(c) ? '—'
+    : typeof val === 'number' && !/code|phone|sku|tracking/i.test(c) ? fmtNum(val)
     : humanNote(lang, val);
   const isMoneyCol = (c: string) => /paisa|amount|total|balance|due/i.test(c);
 
@@ -254,7 +255,7 @@ export function Reports() {
       ${totals ? `<tfoot><tr>${columns.map((c, i) => `<td class="${isMoneyCol(c) ? 'money' : ''}">${
         i === 0 ? esc(t('common.total'))
         : totals[c] !== undefined && /paisa|amount|total|balance|qty|count/i.test(c)
-          ? esc(/paisa/i.test(c) ? fmtMoney(totals[c]) : totals[c]) : ''}</td>`).join('')}</tr></tfoot>` : ''}
+          ? esc(/paisa/i.test(c) ? fmtMoney(totals[c]) : fmtNum(totals[c])) : ''}</td>`).join('')}</tr></tfoot>` : ''}
       </table>
       <script>window.onload=()=>window.print()<\/script></body></html>`;
     const w = window.open('', '_blank');

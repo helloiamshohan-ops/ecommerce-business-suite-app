@@ -2733,22 +2733,78 @@ export class ZorvianService {
   private dashboard(p: Params): unknown {
     const { from, to } = this.range(p);
     const fin = this.financials(from, to);
+    const [dFrom, dTo] = this.deliveredRange(from, to);
+    // KPI semantics (one explicit basis per figure — never mixed):
+    //  - ordersCreated: orders whose order date falls in [from, to]
+    //    (the creation cohort for the period).
+    //  - deliveredInPeriod: orders delivered in [from, to], by
+    //    delivered_at — the same basis as recognised revenue, so a
+    //    period never shows revenue with zero deliveries (or vice versa).
+    //  - pendingNow / processingNow: orders currently in those states,
+    //    all-time — the actionable queue right now, regardless of the
+    //    selected period.
+    // ordersByStatus is the creation cohort broken down by CURRENT
+    // status, so it always sums to ordersCreated; its pending/delivered
+    // cells are cohort figures and deliberately differ from
+    // pendingNow/deliveredInPeriod when orders cross period boundaries.
+    // Legacy aliases: totalOrders=ordersCreated,
+    // pendingOrders=pendingNow, processingOrders=processingNow,
+    // deliveredOrders=deliveredInPeriod. cancelledOrders/returnedOrders
+    // stay creation-cohort figures (ordersByStatus cells).
     const byStatus: Record<string, number> = {};
     for (const s of ORDER_STATUSES) byStatus[s] = 0;
     for (const r of this.all(
       `SELECT status, COUNT(*) AS n FROM orders WHERE deleted_at IS NULL AND date BETWEEN ? AND ? GROUP BY status`, from, to)) {
       byStatus[String(r.status)] = Number(r.n);
     }
+    const ordersCreated = Object.values(byStatus).reduce((a, b) => a + b, 0);
+    const nowCounts = this.one(
+      `SELECT COALESCE(SUM(CASE WHEN status='pending' THEN 1 ELSE 0 END),0) AS pending,
+              COALESCE(SUM(CASE WHEN status IN ('confirmed','processing','ready_to_ship')
+                           THEN 1 ELSE 0 END),0) AS processing
+       FROM orders WHERE deleted_at IS NULL`) as Row;
+    const pendingNow = Number(nowCounts.pending);
+    const processingNow = Number(nowCounts.processing);
+    const deliveredInPeriod = Number((this.one(
+      `SELECT COUNT(*) AS n FROM orders WHERE revenue_recognized=1
+       AND status='delivered' AND deleted_at IS NULL
+       AND delivered_at >= ? AND delivered_at < ?`, dFrom, dTo) as Row).n);
     const prod = this.one(
       `SELECT COUNT(*) AS total,
               SUM(CASE WHEN current_stock > 0 AND current_stock <= min_stock THEN 1 ELSE 0 END) AS low,
               SUM(CASE WHEN current_stock <= 0 THEN 1 ELSE 0 END) AS out
        FROM products WHERE deleted_at IS NULL AND status='active'`) as Row;
+    // Courier COD awaiting settlement, per delivered order:
+    //   codDue = total - advance - collected,
+    // where collected = paid_paisa - advance_paisa (every later
+    // collection, including settled COD allocations, since paid_paisa
+    // includes both). So codDue is the still-unpaid balance the courier
+    // holds; it equals the shipment's cod_amount - settled_amount under
+    // the maintained invariant cod = settled + max(total - paid, 0).
+    // courierPendingPaisa is the sum of codDue over ALL qualifying
+    // orders, so courierCodItems (top 8) always reconciles with it:
+    // sum(items) <= courierPendingPaisa, equal when there are <= 8.
+    const codDueSql =
+      '(o.total_paisa - o.advance_paisa - (o.paid_paisa - o.advance_paisa))';
+    const codWhere =
+      `o.deleted_at IS NULL AND o.status='delivered' AND ${codDueSql} > 0
+       AND EXISTS (SELECT 1 FROM shipments s WHERE s.order_id = o.id
+                   AND s.status='delivered' AND s.settlement_status != 'settled')`;
     const courierPending = this.one(
-      `SELECT COALESCE(SUM(cod_amount_paisa - settled_amount_paisa),0) AS total,
-              SUM(CASE WHEN cod_amount_paisa > settled_amount_paisa THEN 1 ELSE 0 END) AS n
-       FROM shipments
-       WHERE status='delivered' AND settlement_status != 'settled'`) as Row;
+      `SELECT COALESCE(SUM(${codDueSql}),0) AS total, COUNT(*) AS n
+       FROM orders o WHERE ${codWhere}`) as Row;
+    const courierCodItems = this.all(
+      `SELECT o.code AS code,
+              COALESCE((SELECT cu.name FROM shipments s
+                        LEFT JOIN couriers cu ON cu.id = s.courier_id
+                        WHERE s.order_id = o.id AND s.status='delivered'
+                          AND s.settlement_status != 'settled'
+                        ORDER BY s.created_at DESC LIMIT 1), '—') AS courier_name,
+              ${codDueSql} AS cod_due_paisa
+       FROM orders o WHERE ${codWhere}
+       ORDER BY cod_due_paisa DESC, o.delivered_at ASC, o.code ASC LIMIT 8`)
+      .map((r) => ({ code: String(r.code), courierName: String(r.courier_name),
+        codDuePaisa: Number(r.cod_due_paisa) }));
     // Customer due excludes delivered COD held by couriers (receivable,
     // shown separately as courierPending) — counting both double-counts.
     const customerDue = this.one(
@@ -2756,19 +2812,86 @@ export class ZorvianService {
        WHERE o.deleted_at IS NULL AND o.status NOT IN ('cancelled','returned')`) as Row;
     const supplierDue = this.one(
       'SELECT COALESCE(SUM(received_total_paisa-paid_paisa),0) AS total FROM purchases') as Row;
-    const [dFrom, dTo] = this.deliveredRange(from, to);
     const dailySeries = this.all(
       `SELECT date(delivered_at) AS date, SUM(total_paisa) AS sales_paisa, COUNT(*) AS orders
-       FROM orders WHERE revenue_recognized=1 AND delivered_at >= ? AND delivered_at < ?
+       FROM orders WHERE revenue_recognized=1 AND deleted_at IS NULL
+         AND delivered_at >= ? AND delivered_at < ?
        GROUP BY date(delivered_at) ORDER BY date`, dFrom, dTo)
       .map((r) => ({ date: r.date, salesPaisa: Number(r.sales_paisa), orders: Number(r.orders) }));
+    // Delivered revenue by hour of day for the period: always 24
+    // zero-filled buckets. Gross delivered total_paisa (same basis as
+    // dailySeries, so the buckets sum to the dailySeries total; returns
+    // carry no hour and are netted only in period/monthly revenue).
+    // Hour is local wall-clock ('localtime') so the widget reads as the
+    // shop's day, while period membership follows delivered_at as above.
+    const hourlyByHour = new Map<number, { revenuePaisa: number; orders: number }>();
+    for (const r of this.all(
+      `SELECT CAST(strftime('%H', delivered_at, 'localtime') AS INTEGER) AS hour,
+              SUM(total_paisa) AS revenue_paisa, COUNT(*) AS orders
+       FROM orders WHERE revenue_recognized=1 AND deleted_at IS NULL
+         AND delivered_at >= ? AND delivered_at < ?
+       GROUP BY hour`, dFrom, dTo)) {
+      hourlyByHour.set(Number(r.hour),
+        { revenuePaisa: Number(r.revenue_paisa), orders: Number(r.orders) });
+    }
+    const hourlySeries = Array.from({ length: 24 }, (_, hour) => ({
+      hour,
+      label: `${String(hour).padStart(2, '0')}:00`,
+      revenuePaisa: hourlyByHour.get(hour)?.revenuePaisa ?? 0,
+      orders: hourlyByHour.get(hour)?.orders ?? 0,
+    }));
+    // Current calendar month (independent of the selected period; this
+    // feeds the monthly-goal widget): one zero-filled row per elapsed
+    // day, revenue net of returns dated that day — so the final
+    // cumulative equals financials(monthStart, today).revenue.
+    const monthToday = today();
+    const monthStart = `${monthToday.slice(0, 7)}-01`;
+    const dayOfMonth = Number(monthToday.slice(8, 10));
+    const daysInMonth = new Date(
+      Date.UTC(Number(monthToday.slice(0, 4)), Number(monthToday.slice(5, 7)), 0),
+    ).getUTCDate();
+    const monthGross = new Map<string, number>();
+    for (const r of this.all(
+      `SELECT date(delivered_at) AS date, SUM(total_paisa) AS revenue_paisa
+       FROM orders WHERE revenue_recognized=1 AND deleted_at IS NULL
+         AND delivered_at >= ? AND delivered_at < ?
+       GROUP BY date(delivered_at)`,
+      ...this.deliveredRange(monthStart, monthToday))) {
+      monthGross.set(String(r.date), Number(r.revenue_paisa));
+    }
+    const monthReturns = new Map<string, number>();
+    for (const r of this.all(
+      `SELECT date, SUM(value_paisa) AS value_paisa FROM returns
+       WHERE date BETWEEN ? AND ? GROUP BY date`, monthStart, monthToday)) {
+      monthReturns.set(String(r.date), Number(r.value_paisa));
+    }
+    let monthlyCumulative = 0;
+    const monthlyDaily = Array.from({ length: dayOfMonth }, (_, i) => {
+      const date = `${monthToday.slice(0, 8)}${String(i + 1).padStart(2, '0')}`;
+      const revenuePaisa = (monthGross.get(date) ?? 0) - (monthReturns.get(date) ?? 0);
+      monthlyCumulative += revenuePaisa;
+      return { date, revenuePaisa, cumulativePaisa: monthlyCumulative };
+    });
+    const monthlyRevenuePaisa = monthlyCumulative;
+    // Run-rate projection for the full month at the elapsed pace.
+    const monthlyProjectedPaisa =
+      Math.round(monthlyRevenuePaisa / dayOfMonth * daysInMonth);
+    const monthlyTargetPaisa =
+      this.settingJson<number | null>('monthlySalesTargetPaisa', null);
+    // Revenue still needed per remaining day (today included) to hit
+    // the monthly target; 0 once reached, null when no target is set.
+    const monthlyRemainingPerDayPaisa =
+      monthlyTargetPaisa === null || !(monthlyTargetPaisa > 0) ? null
+        : monthlyRevenuePaisa >= monthlyTargetPaisa ? 0
+          : Math.ceil((monthlyTargetPaisa - monthlyRevenuePaisa)
+              / (daysInMonth - dayOfMonth + 1));
     const notifications: { type: string; message: string; count: number }[] = [];
     const push = (type: string, message: string, count: number): void => {
       if (count > 0) notifications.push({ type, message, count });
     };
     push('low_stock', 'Products at or below minimum stock', Number(prod.low ?? 0));
     push('out_of_stock', 'Products out of stock', Number(prod.out ?? 0));
-    push('pending_orders', 'Orders pending confirmation', byStatus.pending);
+    push('pending_orders', 'Orders pending confirmation', pendingNow);
     push('courier_pending', 'Delivered parcels awaiting courier settlement',
       Number(courierPending.n ?? 0));
     push('failed_delivery', 'Returned parcels', byStatus.returned);
@@ -2790,17 +2913,12 @@ export class ZorvianService {
     return {
       from, to,
       totalSalesPaisa: fin.revenue, totalRevenuePaisa: fin.revenue,
-      totalOrders: Object.values(byStatus).reduce((a, b) => a + b, 0),
+      ordersCreated, deliveredInPeriod, pendingNow, processingNow,
+      totalOrders: ordersCreated,
       ordersByStatus: byStatus,
-      pendingOrders: byStatus.pending,
-      processingOrders: byStatus.confirmed + byStatus.processing + byStatus.ready_to_ship,
-      // Delivered count follows delivered_at (same basis as revenue), so
-      // "Today" never shows revenue with zero deliveries.
-      deliveredOrders: Number((this.one(
-        `SELECT COUNT(*) AS n FROM orders WHERE revenue_recognized=1
-         AND status='delivered' AND deleted_at IS NULL
-         AND delivered_at >= ? AND delivered_at < ?`,
-        ...this.deliveredRange(from, to)) as Row).n),
+      pendingOrders: pendingNow,
+      processingOrders: processingNow,
+      deliveredOrders: deliveredInPeriod,
       cancelledOrders: byStatus.cancelled,
       returnedOrders: byStatus.returned,
       totalProducts: Number(prod.total), lowStock: Number(prod.low ?? 0), outOfStock: Number(prod.out ?? 0),
@@ -2813,13 +2931,15 @@ export class ZorvianService {
          WHERE o.deleted_at IS NULL ORDER BY o.created_at DESC LIMIT 10`)),
       recentTransactions: pubAll(this.all(
         'SELECT * FROM ledger_entries ORDER BY created_at DESC LIMIT 10')),
-      dailySeries, notifications,
+      dailySeries, hourlySeries, notifications,
+      monthlyDaily, monthlyRevenuePaisa,
+      monthRevenuePaisa: monthlyRevenuePaisa,
+      monthlyProjectedPaisa, monthlyRemainingPerDayPaisa,
+      courierCodItems,
       business: this.business() ? pub(this.business()) : null,
       // Wave-2 widgets: monthly goal, top channel, follow-ups due.
-      monthlySalesTargetPaisa:
-        this.settingJson<number | null>('monthlySalesTargetPaisa', null),
-      monthlyTargetPaisa:
-        this.settingJson<number | null>('monthlySalesTargetPaisa', null),
+      monthlySalesTargetPaisa: monthlyTargetPaisa,
+      monthlyTargetPaisa,
       topChannel: (() => {
         const r = this.one(
           `SELECT channel, COUNT(*) AS orders,
