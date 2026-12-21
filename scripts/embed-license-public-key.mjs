@@ -68,7 +68,8 @@ const target = resolve(
 const source = readFileSync(target, 'utf8');
 
 // Replace the PEM inside: const DEVELOPMENT_PUBLIC_KEY_PEM = `-----BEGIN ...`;
-const pattern = /(const DEVELOPMENT_PUBLIC_KEY_PEM = `)-----BEGIN PUBLIC KEY-----[\s\S]*?-----END PUBLIC KEY-----\n?(`;)/;
+// \r? handles Windows CRLF checkouts (GitHub windows-latest runners).
+const pattern = /(const DEVELOPMENT_PUBLIC_KEY_PEM = `)-----BEGIN PUBLIC KEY-----[\s\S]*?-----END PUBLIC KEY-----\r?\n?(`;)/;
 const match = source.match(pattern);
 if (!match) {
   fail(`Could not find the DEVELOPMENT_PUBLIC_KEY_PEM constant in ${target}. ` +
