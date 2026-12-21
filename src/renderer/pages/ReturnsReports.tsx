@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Download, Plus, Printer, X } from 'lucide-react';
+import { BarChart3, Download, Plus, Printer, RotateCcw, X } from 'lucide-react';
 import { call } from '../api';
 import { Empty, ErrorBox, Field, Modal, PageHead, SearchInput, Spinner, StatusBadge, useAction, useLoad } from '../components/ui';
 import { useApp } from '../context';
@@ -52,11 +52,17 @@ export function Returns() {
 
   return (
     <div>
-      <PageHead title="Returns" sub="Full / partial returns, exchanges and refunds linked to orders, stock and the ledger.">
+      <PageHead eyebrow="Operations · Returns" title="Returns" sub="Full / partial returns, exchanges and refunds linked to orders, stock and the ledger.">
         {can('returns', 'create') && (
-          <button className="btn primary" onClick={() => setOpen(true)}><Plus size={16} /> New return</button>)}
+          <button className="btn gold" onClick={() => setOpen(true)}><Plus size={16} /> New return</button>)}
       </PageHead>
-      <div className="toolbar"><SearchInput value={search} onChange={setSearch} placeholder="Search returns…" /></div>
+      <div className="toolbar filter-bar">
+        <SearchInput value={search} onChange={setSearch} placeholder="Search returns…" />
+        <span className="grow" />
+        <span className="chip"><RotateCcw size={14} /> <span className="num">{rows.length}</span> return(s) shown</span>
+        <span className="chip">Refunds (shown) <b className="money">
+          {fmtMoney(rows.reduce((s, r) => s + Number(v(r, 'refundPaisa', 'refund_paisa') ?? 0), 0))}</b></span>
+      </div>
       {loading && <Spinner />}
       {error && <ErrorBox msg={error} onRetry={reload} />}
       {!loading && !error && (rows.length === 0
@@ -67,13 +73,20 @@ export function Returns() {
             <tbody>{rows.map((r) => (
               <tr key={r.id}>
                 <td className="nowrap">{fmtDate(v(r, 'createdAt', 'created_at', 'date'))}</td>
-                <td>#{v(r, 'orderId', 'order_id') ?? '—'}</td>
+                <td className="num"><b>#{v(r, 'orderId', 'order_id') ?? '—'}</b></td>
                 <td><StatusBadge status={v(r, 'type') ?? 'return'} /></td>
                 <td className="muted">{r.reason ?? '—'}</td>
-                <td>{v(r, 'restock') ? 'Yes' : 'No'}</td>
-                <td className="right"><b>{fmtMoney(v(r, 'refundPaisa', 'refund_paisa'))}</b></td>
+                <td>{v(r, 'restock')
+                  ? <span className="badge ok"><span className="pill-dot" />Restocked</span>
+                  : <span className="badge warn"><span className="pill-dot" />Not restocked</span>}</td>
+                <td className="right money"><b>{fmtMoney(v(r, 'refundPaisa', 'refund_paisa'))}</b></td>
               </tr>))}
             </tbody>
+            <tfoot><tr>
+              <td colSpan={5}><span className="num">{rows.length}</span> return(s) shown · total refunds</td>
+              <td className="right money">{fmtMoney(rows.reduce((s, r) =>
+                s + Number(v(r, 'refundPaisa', 'refund_paisa') ?? 0), 0))}</td>
+            </tr></tfoot>
           </table></div>
         ))}
       {open && (
@@ -81,7 +94,8 @@ export function Returns() {
           footer={<><button className="btn" onClick={() => setOpen(false)}>Cancel</button>
             <button className="btn primary" disabled={busy} onClick={create}>Record return</button></>}>
           {formError && <div className="error-box" style={{ marginBottom: 12 }}>{formError}</div>}
-          <div className="grid cols2">
+          <h3 className="section-title">Return details</h3>
+          <div className="grid cols2 form-grid">
             <Field label="Original order *"><select value={orderId} onChange={(e) => setOrderId(e.target.value)}>
               <option value="">Select order…</option>
               {orders.map((o) => <option key={o.id} value={o.id}>
@@ -95,11 +109,13 @@ export function Returns() {
             <Field label="Reason"><input value={reason} placeholder="e.g. Damaged, wrong size, customer refused"
               onChange={(e) => setReason(e.target.value)} /></Field>
           </div>
-          <label className="check" style={{ marginTop: 14 }}>
-            <input type="checkbox" checked={restock} onChange={(e) => setRestock(e.target.checked)} />
-            Products are resalable — restock into inventory (uncheck for damaged items)
-          </label>
-          <h3 style={{ margin: '16px 0 10px' }}>Returned items</h3>
+          <div className="banner" style={{ marginTop: 14 }}>
+            <label className="check">
+              <input type="checkbox" checked={restock} onChange={(e) => setRestock(e.target.checked)} />
+              Products are resalable — restock into inventory (uncheck for damaged items)
+            </label>
+          </div>
+          <h3 className="section-title" style={{ marginTop: 20 }}>Returned items</h3>
           {lines.map((l, i) => (
             <div className="row" key={i} style={{ marginBottom: 9, alignItems: 'flex-end' }}>
               <div className="grow"><label>Product</label>
@@ -110,11 +126,11 @@ export function Returns() {
                 </select></div>
               <div style={{ width: 90 }}><label>Qty</label><input type="number" min="1" value={l.qty}
                 onChange={(e) => setLines(lines.map((x, j) => j === i ? { ...x, qty: e.target.value } : x))} /></div>
-              <button className="btn ghost icon" aria-label="Remove line" disabled={lines.length === 1}
+              <button className="icon-btn ghost" aria-label="Remove line" disabled={lines.length === 1}
                 onClick={() => setLines(lines.filter((_, j) => j !== i))}><X size={16} /></button>
             </div>
           ))}
-          <button className="btn sm" onClick={() => setLines([...lines, { productId: '', qty: '1' }])}>
+          <button className="btn sm outline" onClick={() => setLines([...lines, { productId: '', qty: '1' }])}>
             <Plus size={14} /> Add item</button>
         </Modal>
       )}
@@ -195,18 +211,22 @@ export function Reports() {
 
   return (
     <div>
-      <PageHead title="Reports" sub="Every report is calculated from your actual database records.">
-        {can('reports', 'export') && <button className="btn" onClick={exportCsv}><Download size={16} /> Export CSV</button>}
-        {can('reports', 'print') && <button className="btn" onClick={printReport}><Printer size={16} /> Print / PDF</button>}
+      <PageHead eyebrow="Insights · Reports" title="Reports" sub="Every report is calculated from your actual database records.">
+        {can('reports', 'export') && <button className="btn outline" onClick={exportCsv}><Download size={16} /> Export CSV</button>}
+        {can('reports', 'print') && <button className="btn gold" onClick={printReport}><Printer size={16} /> Print / PDF</button>}
       </PageHead>
-      <div className="toolbar">
-        <select value={name} onChange={(e) => setName(e.target.value)} style={{ minWidth: 230 }}>
+      <div className="toolbar filter-bar">
+        <BarChart3 size={17} />
+        <select value={name} onChange={(e) => setName(e.target.value)} style={{ minWidth: 230 }} aria-label="Report">
           {REPORTS.map((r) => <option key={r.name} value={r.name}>{r.label}</option>)}
         </select>
+        <label style={{ margin: 0 }}>From</label>
         <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} style={{ width: 'auto' }} />
         <span className="muted">to</span>
         <input type="date" value={to} onChange={(e) => setTo(e.target.value)} style={{ width: 'auto' }} />
         <SearchInput value={search} onChange={setSearch} placeholder="Filter rows…" />
+        <span className="grow" />
+        <span className="chip"><span className="num">{rows.length}</span> row(s)</span>
       </div>
       {loading && <Spinner />}
       {error && <ErrorBox msg={error} onRetry={reload} />}
@@ -214,20 +234,21 @@ export function Reports() {
         ? <div className="card"><Empty msg={`No ${label.toLowerCase()} data for this period.`} /></div>
         : (
           <div className="table-wrap"><table>
-            <thead><tr>{columns.map((c) => <th key={c}>{titleCase(c)}</th>)}</tr></thead>
+            <thead><tr>{columns.map((c) => (
+              <th key={c} className={/paisa|amount|total|balance|due/i.test(c) ? 'right' : ''}>{titleCase(c)}</th>))}</tr></thead>
             <tbody>
               {rows.map((r, i) => (
                 <tr key={i}>{columns.map((c) => (
-                  <td key={c} className={/paisa|amount|total|balance|due/i.test(c) ? 'right nowrap' : ''}>
+                  <td key={c} className={/paisa|amount|total|balance|due/i.test(c) ? 'right nowrap money' : ''}>
                     {/paisa/i.test(c) ? fmtMoney(r[c]) : String(r[c] ?? '—')}</td>))}
                 </tr>))}
-              {data?.totals && (
-                <tr style={{ fontWeight: 750 }}>{columns.map((c, i) => (
-                  <td key={c} className={i > 0 ? 'right nowrap' : ''}>
-                    {i === 0 ? 'Total' : data.totals[c] !== undefined
-                      ? (/paisa/i.test(c) ? fmtMoney(data.totals[c]) : String(data.totals[c])) : ''}</td>))}
-                </tr>)}
             </tbody>
+            {data?.totals && (
+              <tfoot><tr>{columns.map((c, i) => (
+                <td key={c} className={i > 0 ? 'right nowrap money' : ''}>
+                  {i === 0 ? 'Total' : data.totals[c] !== undefined
+                    ? (/paisa/i.test(c) ? fmtMoney(data.totals[c]) : String(data.totals[c])) : ''}</td>))}
+              </tr></tfoot>)}
           </table></div>
         ))}
     </div>

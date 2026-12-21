@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react';
-import { Bell, Copy, KeyRound, Network, Pencil, Plus, Save, ShieldCheck, Trash2 } from 'lucide-react';
+import { AlertTriangle, Bell, Building2, CheckCircle2, Clock, Copy, DatabaseBackup, Globe2, HandCoins, KeyRound, Network, PackageX, Pencil, Plus, Printer, Save, ShieldCheck, Trash2, Users as UsersIcon } from 'lucide-react';
 import { call } from '../api';
 import { Empty, ErrorBox, Field, Modal, PageHead, Spinner, StatusBadge, useAction, useLoad, useUi } from '../components/ui';
 import { useApp } from '../context';
 import { PERMISSION_ACTIONS, PERMISSION_MODULES, type Row } from '../types';
 import { asRows, fmtDate, fmtDateTime, fmtMoney, nameOf, titleCase, v } from '../utils';
+
+const initials = (name: string) => name.trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '?';
 
 /* ---------------- Users & Roles ---------------- */
 type PermMap = Record<string, Record<string, boolean>>;
@@ -55,15 +57,18 @@ export function Users() {
 
   return (
     <div>
-      <PageHead title="Staff & Users" sub="Accounts, roles and module permissions. Financial data stays restricted to authorised users.">
-        <button className="btn" onClick={() => setPwOpen(true)}><KeyRound size={16} /> Change my password</button>
+      <PageHead eyebrow="Admin · Staff & access" title="Staff & Users" sub="Accounts, roles and module permissions. Financial data stays restricted to authorised users.">
+        <button className="btn outline" onClick={() => setPwOpen(true)}><KeyRound size={16} /> Change my password</button>
         {can('users', 'create') && <>
-          <button className="btn" onClick={() => openRole(null)}><Plus size={16} /> New role</button>
-          <button className="btn primary" onClick={() => openUser(null)}><Plus size={16} /> Add user</button>
+          <button className="btn outline" onClick={() => openRole(null)}><Plus size={16} /> New role</button>
+          <button className="btn gold" onClick={() => openUser(null)}><Plus size={16} /> Add user</button>
         </>}
       </PageHead>
 
-      <h3 style={{ margin: '6px 0 10px' }}>Users</h3>
+      <div className="card-head">
+        <h3 className="grow">Users</h3>
+        <span className="chip"><UsersIcon size={14} /> <span className="num">{asRows(users.data).length}</span> account(s)</span>
+      </div>
       {users.loading && <Spinner />}
       {users.error && <ErrorBox msg={users.error} onRetry={users.reload} />}
       {!users.loading && !users.error && (asRows(users.data).length === 0
@@ -73,14 +78,16 @@ export function Users() {
             <thead><tr><th>User</th><th>Role</th><th>Phone</th><th>Status</th><th></th></tr></thead>
             <tbody>{asRows(users.data).map((u) => (
               <tr key={u.id}>
-                <td><b>{nameOf(u)}</b><div className="muted small">@{v(u, 'username') ?? ''}</div></td>
-                <td>{v(u, 'roleName', 'role_name') ?? (typeof u.role === 'string' ? u.role : nameOf(u.role, '—'))}</td>
+                <td><div className="row"><span className="avatar" aria-hidden>{initials(nameOf(u))}</span>
+                  <div><b>{nameOf(u)}</b><div className="muted small">@{v(u, 'username') ?? ''}</div></div></div></td>
+                <td><span className="badge info"><span className="pill-dot" />
+                  {v(u, 'roleName', 'role_name') ?? (typeof u.role === 'string' ? u.role : nameOf(u.role, '—'))}</span></td>
                 <td>{v(u, 'phone') ?? '—'}</td>
                 <td><StatusBadge status={v(u, 'active', 'isActive') === false ? 'inactive' : 'active'} /></td>
-                <td className="nowrap">
-                  {can('users', 'edit') && <button className="btn ghost icon" title="Edit" onClick={() => openUser(u)}><Pencil size={16} /></button>}
+                <td className="nowrap right">
+                  {can('users', 'edit') && <button className="icon-btn ghost" title="Edit" onClick={() => openUser(u)}><Pencil size={16} /></button>}
                   {can('users', 'delete') && (
-                    <button className="btn ghost icon" title="Delete" onClick={async () => {
+                    <button className="icon-btn ghost" title="Delete" onClick={async () => {
                       if (await confirm('Delete this user?', `${nameOf(u)} will no longer be able to sign in.`,
                         { danger: true, okLabel: 'Delete user' }))
                         run(async () => { await call('users.delete', { id: u.id }); users.reload(); }, 'User deleted.');
@@ -91,24 +98,29 @@ export function Users() {
           </table></div>
         ))}
 
-      <h3 style={{ margin: '22px 0 10px' }}>Roles & permissions</h3>
+      <div className="card-head" style={{ marginTop: 24 }}>
+        <h3 className="grow">Roles & permissions</h3>
+        <span className="chip"><ShieldCheck size={14} /> <span className="num">{roleRows.length}</span> role(s)</span>
+      </div>
       {roles.loading && <Spinner />}
       {roles.error && <ErrorBox msg={roles.error} onRetry={roles.reload} />}
       {!roles.loading && !roles.error && (
         <div className="grid cols3">
           {roleRows.map((r) => (
             <div className="card" key={r.id}>
-              <div className="row"><ShieldCheck size={18} color="var(--accent)" />
-                <b className="grow">{nameOf(r)}</b>
+              <div className="card-head"><span className="avatar" aria-hidden><ShieldCheck size={17} /></span>
+                <div className="grow"><b>{nameOf(r)}</b>
+                  <div className="muted small">Module access for this role</div></div>
                 {can('users', 'edit') && (
-                  <button className="btn sm" onClick={() => openRole(r)}><Pencil size={13} /> Permissions</button>)}
+                  <button className="btn sm outline" onClick={() => openRole(r)}><Pencil size={13} /> Permissions</button>)}
               </div>
-              <p className="muted small" style={{ margin: '8px 0 0' }}>
-                {(() => { const m = toPermMap(typeof r.permissions === 'string'
-                  ? (() => { try { return JSON.parse(r.permissions); } catch { return null; } })() : r.permissions);
-                  const granted = PERMISSION_MODULES.filter((mod) => PERMISSION_ACTIONS.some((a) => m[mod][a]));
-                  return granted.length ? `Access: ${granted.map(titleCase).join(', ')}` : 'No module access granted.'; })()}
-              </p>
+              {(() => { const m = toPermMap(typeof r.permissions === 'string'
+                ? (() => { try { return JSON.parse(r.permissions); } catch { return null; } })() : r.permissions);
+                const granted = PERMISSION_MODULES.filter((mod) => PERMISSION_ACTIONS.some((a) => m[mod][a]));
+                return granted.length
+                  ? <div className="row wrap">{granted.map((mod) =>
+                      <span key={mod} className="chip">{titleCase(mod)}</span>)}</div>
+                  : <p className="muted small">No module access granted.</p>; })()}
             </div>
           ))}
         </div>
@@ -126,7 +138,7 @@ export function Users() {
                 else await call('users.create', { data: payload });
                 setUserForm(undefined); users.reload();
               }, 'User saved.')}>Save user</button></>}>
-          <div className="grid cols2">
+          <div className="grid cols2 form-grid">
             <Field label="Full name"><input value={uf.name} onChange={(e) => setUf({ ...uf, name: e.target.value })} /></Field>
             <Field label="Username *"><input value={uf.username} onChange={(e) => setUf({ ...uf, username: e.target.value })} /></Field>
             <Field label={userForm?.id ? 'New password (leave blank to keep)' : 'Password *'}>
@@ -175,7 +187,7 @@ export function Users() {
                 await call('auth.changePassword', { currentPassword: pw.current, newPassword: pw.next });
                 setPwOpen(false); setPw({ current: '', next: '' });
               }, 'Password changed.')}>Change password</button></>}>
-          <div className="grid" style={{ gap: 12 }}>
+          <div className="grid form-grid">
             <Field label="Current password"><input type="password" value={pw.current}
               onChange={(e) => setPw({ ...pw, current: e.target.value })} /></Field>
             <Field label="New password (min. 6 characters)"><input type="password" value={pw.next}
@@ -200,40 +212,60 @@ export function Notifications() {
   const notes: any[] = Array.isArray(data?.notifications) ? data.notifications : [];
   return (
     <div>
-      <PageHead title="Notifications" sub="Low stock, pending orders, dues and courier alerts." />
+      <PageHead eyebrow="Admin · Alerts" title="Notifications" sub="Low stock, pending orders, dues and courier alerts." />
       {loading && <Spinner />}
       {error && <ErrorBox msg={error} onRetry={reload} />}
       {data && (
         <>
           <div className="kpis" style={{ marginBottom: 16 }}>
-            <div className="kpi"><div className="val">{low.length}</div><div className="lbl">Low / out of stock products</div></div>
-            <div className="kpi"><div className="val">{fmtMoney(v(data, 'courierPendingPaisa', 'courierPending'))}</div>
+            <div className="kpi"><div className="ic"><PackageX size={19} /></div>
+              <div className="val num">{low.length}</div><div className="lbl">Low / out of stock products</div></div>
+            <div className="kpi"><div className="ic"><Clock size={19} /></div>
+              <div className="val money">{fmtMoney(v(data, 'courierPendingPaisa', 'courierPending'))}</div>
               <div className="lbl">Courier COD pending</div></div>
-            <div className="kpi"><div className="val">{fmtMoney(v(data, 'customerDuePaisa', 'customerDue'))}</div>
+            <div className="kpi"><div className="ic"><HandCoins size={19} /></div>
+              <div className="val money">{fmtMoney(v(data, 'customerDuePaisa', 'customerDue'))}</div>
               <div className="lbl">Customer due</div></div>
-            <div className="kpi"><div className="val">{fmtMoney(v(data, 'supplierDuePaisa', 'supplierDue'))}</div>
+            <div className="kpi"><div className="ic"><AlertTriangle size={19} /></div>
+              <div className="val money">{fmtMoney(v(data, 'supplierDuePaisa', 'supplierDue'))}</div>
               <div className="lbl">Supplier due</div></div>
           </div>
+          {low.length > 0
+            ? <div className="banner warn" style={{ marginBottom: 16 }}><AlertTriangle size={16} />
+                <span><b className="num">{low.length}</b> product(s) are low or out of stock — restock soon to avoid lost sales.</span></div>
+            : <div className="banner ok" style={{ marginBottom: 16 }}><CheckCircle2 size={16} />
+                <span>Stock levels are healthy — no low-stock products.</span></div>}
           <div className="card" style={{ marginBottom: 16 }}>
-            <h3 className="row" style={{ marginBottom: 8 }}><Bell size={17} /> Business alerts</h3>
+            <div className="card-head"><Bell size={17} />
+              <h3 className="grow">Business alerts</h3>
+              <span className="chip"><span className="num">{notes.length}</span> alert(s)</span></div>
             {notes.length === 0 ? <Empty msg="All clear — no alerts right now." />
               : notes.map((n: any, i: number) => (
-                <div key={i} className="row" style={{ padding: '10px 0', borderBottom: '1px solid var(--border)' }}>
-                  <span className="badge warn">Alert</span>
+                <div key={i} className="list-row">
+                  <span className="badge warn"><span className="pill-dot" />Alert</span>
                   <span className="grow">{typeof n === 'string' ? n : (n.message ?? n.title ?? JSON.stringify(n))}</span>
-                  {n?.count !== undefined && <b>{n.count}</b>}
+                  {n?.count !== undefined && <b className="num">{n.count}</b>}
                 </div>))}
           </div>
           <div className="card">
-            <h3 style={{ marginBottom: 8 }}>Low stock products</h3>
+            <div className="card-head"><PackageX size={17} />
+              <h3 className="grow">Low stock products</h3>
+              <button className="btn sm outline" onClick={() => nav('inventory')}>Open inventory</button></div>
             {products.loading && <Spinner />}
             {low.length === 0 && !products.loading ? <Empty msg="No low-stock products." /> : (
               <table style={{ minWidth: 0 }}><thead><tr><th>Product</th><th className="right">Stock</th><th className="right">Min stock</th><th></th></tr></thead>
-                <tbody>{low.map((p) => (
-                  <tr key={p.id}><td><b>{nameOf(p)}</b><div className="muted small">{v(p, 'sku') ?? ''}</div></td>
-                    <td className="right">{v(p, 'stock', 'currentStock', 'current_stock') ?? 0}</td>
-                    <td className="right">{v(p, 'minStock', 'min_stock') ?? 0}</td>
-                    <td className="right"><button className="btn sm" onClick={() => nav('inventory')}>Open inventory</button></td></tr>))}
+                <tbody>{low.map((p) => {
+                  const s = Number(v(p, 'stock', 'currentStock', 'current_stock') ?? 0);
+                  return (
+                  <tr key={p.id}>
+                    <td><div className="row"><span className="avatar" aria-hidden>{initials(nameOf(p))}</span>
+                      <div><b>{nameOf(p)}</b><div className="muted small">{v(p, 'sku') ?? ''}</div></div></div></td>
+                    <td className="right">{s <= 0
+                      ? <span className="badge danger"><span className="pill-dot" />Out of stock</span>
+                      : <span className="badge warn"><span className="pill-dot" /><span className="num">{s}</span></span>}</td>
+                    <td className="right num muted">{v(p, 'minStock', 'min_stock') ?? 0}</td>
+                    <td className="right"><button className="btn sm outline" onClick={() => nav('inventory')}>Open inventory</button></td></tr>);
+                })}
                 </tbody></table>)}
           </div>
         </>
@@ -265,22 +297,27 @@ export function Settings() {
       onChange={(e) => set(key, e.target.value)} /></Field>
   );
 
+  const saveSettings = () => run(async () => {
+    await call('settings.update', { data: f });
+    await refreshStatus(); settings.reload();
+  }, 'Settings saved.');
+
   return (
     <div>
-      <PageHead title="Settings" sub="Business profile, printing, LAN multi-PC, backup and licence.">
+      <PageHead eyebrow="Admin · Settings" title="Settings" sub="Business profile, printing, LAN multi-PC, backup and licence.">
         {can('settings', 'edit') && (
-          <button className="btn primary" disabled={busy} onClick={() => run(async () => {
-            await call('settings.update', { data: f });
-            await refreshStatus(); settings.reload();
-          }, 'Settings saved.')}><Save size={16} /> Save settings</button>)}
+          <button className="btn gold" disabled={busy} onClick={saveSettings}>
+            <Save size={16} /> Save settings</button>)}
       </PageHead>
       {settings.loading && <Spinner />}
       {settings.error && <ErrorBox msg={settings.error} onRetry={settings.reload} />}
       {!settings.loading && !settings.error && (
         <div className="grid cols2" style={{ alignItems: 'start' }}>
           <div className="card">
-            <h3 style={{ marginBottom: 14 }}>Business profile</h3>
-            <div className="grid cols2">
+            <div className="card-head"><span className="avatar" aria-hidden><Building2 size={17} /></span>
+              <div><h3>Business profile</h3>
+                <p className="muted small">Shown on invoices, delivery slips and labels.</p></div></div>
+            <div className="grid cols2 form-grid">
               {textField('Business name', 'businessName', 'name')}
               {textField('Owner name', 'ownerName')}
               {textField('Phone', 'phone')}
@@ -291,8 +328,13 @@ export function Settings() {
             <div style={{ marginTop: 12 }}>
               <Field label="Address"><textarea value={get('address')} onChange={(e) => set('address', e.target.value)} /></Field>
             </div>
-            <h3 style={{ margin: '20px 0 14px' }}>Regional</h3>
-            <div className="grid cols2">
+          </div>
+
+          <div className="card">
+            <div className="card-head"><span className="avatar" aria-hidden><Globe2 size={17} /></span>
+              <div><h3>Regional & valuation</h3>
+                <p className="muted small">Currency, date and number formats for Bangladesh.</p></div></div>
+            <div className="grid cols2 form-grid">
               <Field label="Currency"><select value={get('currency') || 'BDT'} onChange={(e) => set('currency', e.target.value)}>
                 <option value="BDT">Bangladeshi Taka (৳ / BDT)</option></select></Field>
               <Field label="Date format"><select value={get('dateFormat') || 'DD MMM YYYY'}
@@ -304,7 +346,8 @@ export function Settings() {
                 onChange={(e) => set('decimalPrecision', e.target.value)}>
                 <option value="0">0</option><option value="2">2</option></select></Field>
             </div>
-            <h3 style={{ margin: '20px 0 14px' }}>Inventory valuation</h3>
+            <div className="divider" />
+            <h3 className="section-title">Inventory valuation</h3>
             <Field label="Costing method">
               <select value="fifo" disabled aria-label="Costing method (FIFO only)">
                 <option value="fifo">FIFO (first in, first out)</option>
@@ -315,13 +358,15 @@ export function Settings() {
           </div>
 
           <div className="card">
-            <h3 style={{ marginBottom: 14 }}>Print customisation</h3>
-            <div className="grid cols2">
+            <div className="card-head"><span className="avatar" aria-hidden><Printer size={17} /></span>
+              <div><h3>Print customisation</h3>
+                <p className="muted small">Thermal labels (58mm / 80mm), A4 delivery slip and invoice.</p></div></div>
+            <div className="grid cols2 form-grid">
               {textField('Header text', 'printHeader', 'headerText')}
               {textField('Footer text', 'printFooter', 'footerText')}
               <Field label="Return policy"><textarea value={get('returnPolicy')}
                 onChange={(e) => set('returnPolicy', e.target.value)} /></Field>
-              <div className="grid" style={{ gap: 12 }}>
+              <div className="grid form-grid">
                 <Field label="Font size (pt)"><input type="number" value={get('printFontSize')}
                   onChange={(e) => set('printFontSize', e.target.value)} /></Field>
                 <Field label="Alignment"><select value={get('printAlignment') || 'left'}
@@ -338,14 +383,27 @@ export function Settings() {
           </div>
 
           <div className="card">
-            <h3 className="row" style={{ marginBottom: 10 }}><Network size={17} /> Multi-PC LAN</h3>
-            <p className="muted small">One PC hosts the business database; other PCs on the same network connect
-              to it. Clients never open the database file directly. Works fully offline on your LAN.</p>
-            <p>Mode: <b>{titleCase(lan.data?.mode ?? status.mode)}</b>
-              {(lan.data?.hostUrl ?? status.hostUrl) ? <> · Host: <b>{lan.data?.hostUrl ?? status.hostUrl}</b></> : null}
-              {lan.data?.clients !== undefined ? <> · Connected clients: <b>{lan.data.clients}</b></> : null}</p>
-            {lan.error && <p className="muted small">LAN status unavailable: {lan.error}</p>}
-            <div className="grid cols2">
+            <div className="card-head"><span className="avatar" aria-hidden><Network size={17} /></span>
+              <div><h3>Multi-PC LAN</h3>
+                <p className="muted small">One host PC, other PCs connect over your local network.</p></div></div>
+            <div className="banner" style={{ marginBottom: 14 }}><Network size={16} />
+              <span>One PC hosts the business database; other PCs on the same network connect
+                to it. Clients never open the database file directly. Works fully offline on your LAN —
+                use only on a trusted private network.</span></div>
+            <div className="kv">
+              <span className="kv-k">Mode</span>
+              <span className="kv-v"><span className="badge info"><span className="pill-dot" />{titleCase(lan.data?.mode ?? status.mode)}</span></span>
+              {(lan.data?.hostUrl ?? status.hostUrl) && <>
+                <span className="kv-k">Host address</span>
+                <span className="kv-v"><span className="kbd">{lan.data?.hostUrl ?? status.hostUrl}</span></span></>}
+              {lan.data?.clients !== undefined && <>
+                <span className="kv-k">Connected clients</span>
+                <span className="kv-v num">{lan.data.clients}</span></>}
+            </div>
+            {lan.error && <div className="banner warn" style={{ margin: '10px 0' }}>
+              <AlertTriangle size={16} /><span>LAN status unavailable: {lan.error}</span></div>}
+            <div className="divider" />
+            <div className="grid cols2 form-grid">
               <Field label="Host port"><input type="number" value={port} onChange={(e) => setPort(e.target.value)} /></Field>
               <div className="row" style={{ alignItems: 'flex-end' }}>
                 <button className="btn primary" disabled={busy} onClick={() => run(async () => {
@@ -353,7 +411,7 @@ export function Settings() {
                   toast(`Host started${res?.url || res?.hostUrl ? ` at ${res.url ?? res.hostUrl}` : ''}. Share this address with client PCs.`);
                   lan.reload(); refreshStatus();
                 })}>Start host</button>
-                <button className="btn" disabled={busy} onClick={() => run(async () => {
+                <button className="btn outline" disabled={busy} onClick={() => run(async () => {
                   await call('lan.stopHost', {}); lan.reload(); refreshStatus();
                 }, 'Host stopped.')}>Stop host</button>
               </div>
@@ -364,7 +422,7 @@ export function Settings() {
                   await call('lan.connect', { url: hostUrl.trim() });
                   lan.reload(); refreshStatus();
                 }, 'Connected to host PC.')}>Connect</button>
-                <button className="btn" disabled={busy} onClick={() => run(async () => {
+                <button className="btn outline" disabled={busy} onClick={() => run(async () => {
                   await call('lan.disconnect', {}); lan.reload(); refreshStatus();
                 }, 'Disconnected — back to standalone.')}>Disconnect</button>
               </div>
@@ -372,12 +430,17 @@ export function Settings() {
           </div>
 
           <div className="card">
-            <h3 style={{ marginBottom: 10 }}>Backup & restore</h3>
+            <div className="card-head"><span className="avatar" aria-hidden><DatabaseBackup size={17} /></span>
+              <div><h3>Backup & restore</h3>
+                <p className="muted small">Protect your business data — keep a copy outside this PC.</p></div></div>
+            <div className="banner warn" style={{ marginBottom: 14 }}><AlertTriangle size={16} />
+              <span>Keep a backup copy outside this PC (pen drive / external disk) — a backup on the
+                same disk does not protect against disk failure.</span></div>
             <label className="check" style={{ marginBottom: 12 }}>
               <input type="checkbox" checked={f.autoBackup === true || f.autoBackup === 'true'}
                 onChange={(e) => setRaw('autoBackup', e.target.checked)} />
               Automatic backup (runs while the app is open)</label>
-            <div className="grid cols2" style={{ marginBottom: 12 }}>
+            <div className="grid cols2 form-grid" style={{ marginBottom: 12 }}>
               <Field label="Auto-backup interval (hours)">
                 <input type="number" min="1" max="720" placeholder="24"
                   value={get('autoBackupIntervalHours')}
@@ -393,10 +456,8 @@ export function Settings() {
                   <input value={get('backupDir')} placeholder="Leave empty for the default backups folder"
                     onChange={(e) => set('backupDir', e.target.value)} /></Field>
                 <p className="muted small" style={{ marginTop: 6 }}>
-                  Saved with “Save settings” above. The destination is also used for manual
-                  backups when no folder is typed below. Keep a copy outside this PC
-                  (pen drive / external disk) — a backup on the same disk does not protect
-                  against disk failure.</p>
+                  Saved with “Save settings”. The destination is also used for manual
+                  backups when no folder is typed below.</p>
               </div>
             </div>
             <div className="row" style={{ marginBottom: 12 }}>
@@ -416,12 +477,12 @@ export function Settings() {
               : (Array.isArray(backups.data) ? backups.data : asRows(backups.data)).map((b: any, i: number) => {
                 const path = typeof b === 'string' ? b : (b.path ?? b.file ?? '');
                 return (
-                  <div key={i} className="row" style={{ padding: '9px 0', borderBottom: '1px solid var(--border)' }}>
+                  <div key={i} className="list-row">
                     <div className="grow"><div style={{ wordBreak: 'break-all' }}>{path}</div>
                       {typeof b === 'object' && <div className="muted small">
                         {fmtDateTime(v(b, 'createdAt', 'created_at', 'date'))}
                         {b.size ? ` · ${Math.round(Number(b.size) / 1024)} KB` : ''}</div>}</div>
-                    <button className="btn sm" disabled={!path} onClick={async () => {
+                    <button className="btn sm outline" disabled={!path} onClick={async () => {
                       if (await confirm('Restore this backup?',
                         'Current data will be replaced by the backup after its integrity is verified. This cannot be undone — consider creating a fresh backup first.',
                         { danger: true, okLabel: 'Restore backup' }))
@@ -432,21 +493,41 @@ export function Settings() {
                     }}>Restore</button>
                   </div>);
               }))}
-            <h3 style={{ margin: '20px 0 10px' }}>Licence</h3>
-            <p>Status: {status.licensed
-              ? <span className="badge ok">Licensed{status.license?.type ? ` · ${titleCase(status.license.type)}` : ''}</span>
-              : <span className="badge danger">Not activated</span>}
-              {status.license?.businessName ? <> · {status.license.businessName}</> : null}
-              {status.license?.expiresAt ? <> · Expires {fmtDate(status.license.expiresAt)}</> : null}</p>
-            <label>This device ID (send to the developer for a licence)</label>
+          </div>
+
+          <div className="card">
+            <div className="card-head"><span className="avatar" aria-hidden><KeyRound size={17} /></span>
+              <div><h3>Licence</h3>
+                <p className="muted small">Per-device offline licence for this PC.</p></div></div>
+            <div className="kv">
+              <span className="kv-k">Status</span>
+              <span className="kv-v">{status.licensed
+                ? <span className="badge ok"><span className="pill-dot" />Licensed{status.license?.type ? ` · ${titleCase(status.license.type)}` : ''}</span>
+                : <span className="badge danger"><span className="pill-dot" />Not activated</span>}</span>
+              {status.license?.businessName && <>
+                <span className="kv-k">Licensed to</span><span className="kv-v">{status.license.businessName}</span></>}
+              {status.license?.expiresAt && <>
+                <span className="kv-k">Expires</span><span className="kv-v">{fmtDate(status.license.expiresAt)}</span></>}
+            </div>
+            {!status.licensed && (
+              <div className="banner warn" style={{ margin: '12px 0' }}><AlertTriangle size={16} />
+                <span>This device is not activated yet. Send the device ID below to the developer to get a licence.</span></div>)}
+            <label style={{ marginTop: 12 }}>This device ID (send to the developer for a licence)</label>
             <div className="row">
               <div className="device-id grow">{status.deviceId}</div>
-              <button className="btn" onClick={() => { navigator.clipboard?.writeText(status.deviceId); toast('Device ID copied.'); }}>
+              <button className="btn outline" onClick={() => { navigator.clipboard?.writeText(status.deviceId); toast('Device ID copied.'); }}>
                 <Copy size={15} /> Copy</button>
             </div>
           </div>
         </div>
       )}
+      {!settings.loading && !settings.error && can('settings', 'edit') && (
+        <div className="sticky-actions">
+          <span className="muted small grow">Changes to business, regional, print and backup settings apply when saved.
+            LAN and backup actions above take effect immediately.</span>
+          <button className="btn gold" disabled={busy} onClick={saveSettings}>
+            <Save size={16} /> Save settings</button>
+        </div>)}
     </div>
   );
 }
@@ -456,27 +537,39 @@ export function About() {
   const { status } = useApp();
   return (
     <div>
-      <PageHead title="About" />
-      <div className="card" style={{ maxWidth: 640 }}>
+      <PageHead eyebrow="Admin · About" title="About" sub="Zorvian Commerce Suite — premium offline e-commerce business management for Bangladesh." />
+      <div className="grid cols2" style={{ alignItems: 'start' }}>
+      <div className="card">
         <div className="brand" style={{ padding: 0 }}>
           <div className="brand-mark">Z</div>
           <div><b style={{ color: 'var(--text)', fontSize: 19 }}>Zorvian Commerce Suite</b>
             <span style={{ color: 'var(--muted)' }}>Premium offline e-commerce business management for Bangladesh</span></div>
         </div>
-        <table style={{ minWidth: 0, marginTop: 18 }}>
-          <tbody>
-            <tr><td className="muted">Version</td><td>{status.version ?? '—'}</td></tr>
-            <tr><td className="muted">Mode</td><td>{titleCase(status.mode)}</td></tr>
-            <tr><td className="muted">Licence</td><td>{status.licensed
-              ? `Active${status.license?.type ? ` (${titleCase(status.license.type)})` : ''}` : 'Not activated'}</td></tr>
-            <tr><td className="muted">Business</td><td>{nameOf(status.business)}</td></tr>
-            <tr><td className="muted">Developer</td><td>Shohan Khan</td></tr>
-            <tr><td className="muted">Email</td><td><a href="mailto:helloiamshohan@gmail.com">helloiamshohan@gmail.com</a></td></tr>
-          </tbody>
-        </table>
+        <div className="divider" />
+        <div className="kv">
+          <span className="kv-k">Version</span><span className="kv-v">{status.version ?? '—'}</span>
+          <span className="kv-k">Mode</span>
+          <span className="kv-v"><span className="badge info"><span className="pill-dot" />{titleCase(status.mode)}</span></span>
+          <span className="kv-k">Licence</span>
+          <span className="kv-v">{status.licensed
+            ? <span className="badge ok"><span className="pill-dot" />Active{status.license?.type ? ` (${titleCase(status.license.type)})` : ''}</span>
+            : <span className="badge danger"><span className="pill-dot" />Not activated</span>}</span>
+          <span className="kv-k">Business</span><span className="kv-v">{nameOf(status.business)}</span>
+          <span className="kv-k">Developer</span><span className="kv-v">Shohan Khan</span>
+          <span className="kv-k">Email</span>
+          <span className="kv-v"><a href="mailto:helloiamshohan@gmail.com">helloiamshohan@gmail.com</a></span>
+        </div>
+      </div>
+      <div className="card">
+        <div className="card-head"><span className="avatar" aria-hidden><ShieldCheck size={17} /></span>
+          <div><h3>Offline & private by design</h3>
+            <p className="muted small">Your data never leaves your own computers.</p></div></div>
+        <div className="banner ok"><CheckCircle2 size={16} />
+          <span>Zorvian Commerce Suite runs fully offline — orders, stock, finance and customer
+            records stay on your own PCs, with optional multi-PC access over your local network.</span></div>
         <p className="muted small" style={{ marginTop: 16 }}>
-          © {new Date().getFullYear()} Shohan Khan. All rights reserved. Zorvian Commerce Suite runs fully
-          offline — your business data stays on your own computers.</p>
+          © {new Date().getFullYear()} Shohan Khan. All rights reserved.</p>
+      </div>
       </div>
     </div>
   );

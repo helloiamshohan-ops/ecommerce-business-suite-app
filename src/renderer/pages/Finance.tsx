@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Plus, Trash2 } from 'lucide-react';
+import { ArrowDownLeft, ArrowUpRight, Landmark, Plus, Scale, Tags, Trash2 } from 'lucide-react';
 import { call } from '../api';
 import { CrudPage } from '../components/crud';
 import { EntityPicker } from '../components/picker';
@@ -7,6 +7,8 @@ import { Empty, ErrorBox, Field, Modal, PageHead, SearchInput, Spinner, useActio
 import { useApp } from '../context';
 import { PAYMENT_METHODS, type Row } from '../types';
 import { asRows, daysAgoISO, fmtDate, fmtMoney, nameOf, titleCase, todayISO, toPaisa, v } from '../utils';
+
+const initials = (name: string) => name.trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '?';
 
 /* ---------------- Payments ---------------- */
 export function Payments() {
@@ -32,16 +34,26 @@ export function Payments() {
 
   return (
     <div>
-      <PageHead title="Payments" sub="Every cash movement: advances, COD collections, supplier and courier payments, refunds.">
+      <PageHead eyebrow="Finance · Payments" title="Payments" sub="Every cash movement: advances, COD collections, supplier and courier payments, refunds.">
         {can('payments', 'create') && (
-          <button className="btn primary" onClick={() => setOpen(true)}><Plus size={16} /> Record payment</button>)}
+          <button className="btn gold" onClick={() => setOpen(true)}><Plus size={16} /> Record payment</button>)}
       </PageHead>
       <div className="kpis" style={{ marginBottom: 16 }}>
-        <div className="kpi"><div className="val">{fmtMoney(totalIn)}</div><div className="lbl">Received (shown)</div></div>
-        <div className="kpi"><div className="val">{fmtMoney(totalOut)}</div><div className="lbl">Paid out (shown)</div></div>
-        <div className="kpi"><div className="val">{fmtMoney(totalIn - totalOut)}</div><div className="lbl">Net (shown)</div></div>
+        <div className="kpi"><div className="ic"><ArrowDownLeft size={19} /></div>
+          <div className="val money">{fmtMoney(totalIn)}</div><div className="lbl">Received (shown)</div>
+          <div className="stat-delta"><span className="num">{rows.filter((r) => v(r, 'direction') !== 'out').length}</span> payment(s) in</div></div>
+        <div className="kpi"><div className="ic"><ArrowUpRight size={19} /></div>
+          <div className="val money">{fmtMoney(totalOut)}</div><div className="lbl">Paid out (shown)</div>
+          <div className="stat-delta"><span className="num">{rows.filter((r) => v(r, 'direction') === 'out').length}</span> payment(s) out</div></div>
+        <div className="kpi"><div className="ic"><Scale size={19} /></div>
+          <div className="val money">{fmtMoney(totalIn - totalOut)}</div><div className="lbl">Net (shown)</div>
+          <div className="stat-delta">Received minus paid out, listed rows only</div></div>
       </div>
-      <div className="toolbar"><SearchInput value={search} onChange={setSearch} placeholder="Search payments…" /></div>
+      <div className="toolbar filter-bar">
+        <SearchInput value={search} onChange={setSearch} placeholder="Search payments…" />
+        <span className="grow" />
+        <span className="chip"><span className="num">{rows.length}</span> payment(s) shown</span>
+      </div>
       {loading && <Spinner />}
       {error && <ErrorBox msg={error} onRetry={reload} />}
       {!loading && !error && (rows.length === 0
@@ -53,15 +65,24 @@ export function Payments() {
               <tr key={r.id}>
                 <td className="nowrap">{fmtDate(v(r, 'date', 'createdAt', 'created_at'))}</td>
                 <td>{v(r, 'direction') === 'out'
-                  ? <span className="badge danger">Paid out</span> : <span className="badge ok">Received</span>}</td>
-                <td>{titleCase(v(r, 'partyType', 'party_type') ?? '—')}
-                  {v(r, 'partyName') ? ` · ${v(r, 'partyName')}` : v(r, 'partyId', 'party_id') ? ` #${v(r, 'partyId', 'party_id')}` : ''}
-                  {v(r, 'orderId', 'order_id') ? <div className="muted small">Order #{v(r, 'orderId', 'order_id')}</div> : null}</td>
-                <td>{v(r, 'method') ?? '—'}</td>
+                  ? <span className="badge danger"><span className="pill-dot" />Paid out</span>
+                  : <span className="badge ok"><span className="pill-dot" />Received</span>}</td>
+                <td><div className="row">
+                  <span className="avatar" aria-hidden>{initials(String(v(r, 'partyName') ?? titleCase(v(r, 'partyType', 'party_type') ?? '?')))}</span>
+                  <div>{v(r, 'partyName') ?? titleCase(v(r, 'partyType', 'party_type') ?? '—')}
+                    <div className="muted small">{titleCase(v(r, 'partyType', 'party_type') ?? '—')}
+                      {v(r, 'partyId', 'party_id') ? ` #${v(r, 'partyId', 'party_id')}` : ''}
+                      {v(r, 'orderId', 'order_id') ? ` · Order #${v(r, 'orderId', 'order_id')}` : ''}</div></div>
+                </div></td>
+                <td>{v(r, 'method') ? <span className="chip">{v(r, 'method')}</span> : '—'}</td>
                 <td className="muted">{r.note ?? '—'}</td>
-                <td className="right"><b>{fmtMoney(v(r, 'amountPaisa', 'amount_paisa'))}</b></td>
+                <td className="right money"><b>{v(r, 'direction') === 'out' ? '−' : '+'}{fmtMoney(v(r, 'amountPaisa', 'amount_paisa'))}</b></td>
               </tr>))}
             </tbody>
+            <tfoot><tr>
+              <td colSpan={5}>Net of shown payments (received − paid out)</td>
+              <td className="right money">{fmtMoney(totalIn - totalOut)}</td>
+            </tr></tfoot>
           </table></div>
         ))}
       {open && (
@@ -77,7 +98,7 @@ export function Payments() {
               });
               setOpen(false); reload();
             }, 'Payment recorded.')}>Save payment</button></>}>
-          <div className="grid cols2">
+          <div className="grid cols2 form-grid">
             <Field label="Direction"><select value={f.direction} onChange={(e) => setF({ ...f, direction: e.target.value })}>
               <option value="in">Received (money in)</option><option value="out">Paid out (money out)</option></select></Field>
             <Field label="Party type"><select value={f.partyType}
@@ -134,17 +155,19 @@ function LedgerPage({ entity, module, title, sub }: { entity: string; module: st
 
   return (
     <div>
+      <div className="page-eyebrow">Finance · {title}</div>
       {entity === 'expenses' && (
-        <div className="row" style={{ justifyContent: 'flex-end', marginBottom: -46, position: 'relative', zIndex: 1, paddingRight: 170 }}>
-          <button className="btn" onClick={() => setCatOpen(true)}>Manage categories</button>
+        <div className="toolbar filter-bar">
+          <span className="muted small grow">Group spending with categories such as packaging, courier, salary and rent.</span>
+          <button className="btn outline" onClick={() => setCatOpen(true)}><Tags size={15} /> Manage categories</button>
         </div>)}
       <CrudPage entity={entity} module={module} title={title} sub={sub}
         columns={[
           { label: 'Date', render: (r) => <span className="nowrap">{fmtDate(v(r, 'date', 'createdAt', 'created_at'))}</span> },
-          { label: 'Category', render: (r) => <span className="badge info">{v(r, 'category', 'categoryName') ?? '—'}</span> },
+          { label: 'Category', render: (r) => <span className="badge info"><span className="pill-dot" />{v(r, 'category', 'categoryName') ?? '—'}</span> },
           { label: 'Description', render: (r) => v(r, 'description', 'note', 'title') ?? '—' },
-          { label: 'Method', render: (r) => v(r, 'method') ?? '—' },
-          { label: 'Amount', right: true, render: (r) => <b>{fmtMoney(v(r, 'amountPaisa', 'amount_paisa'))}</b> },
+          { label: 'Method', render: (r) => v(r, 'method') ? <span className="chip">{v(r, 'method')}</span> : '—' },
+          { label: 'Amount', right: true, render: (r) => <b className="money">{fmtMoney(v(r, 'amountPaisa', 'amount_paisa'))}</b> },
         ]}
         fields={[
           { key: 'category', label: 'Category', required: true, type: 'select',
@@ -168,9 +191,10 @@ function LedgerPage({ entity, module, title, sub }: { entity: string; module: st
           {categories.length === 0
             ? <Empty msg="No custom categories yet — built-in categories are available in the expense form." />
             : categories.map((c) => (
-              <div key={c.id} className="row" style={{ padding: '8px 0', borderBottom: '1px solid var(--border)' }}>
-                <span className="grow">{nameOf(c)}</span>
-                <button className="btn ghost icon" title="Delete category" onClick={() => run(async () => {
+              <div key={c.id} className="list-row">
+                <span className="chip">{nameOf(c)}</span>
+                <span className="grow" />
+                <button className="icon-btn ghost" title="Delete category" onClick={() => run(async () => {
                   await call('expenseCategories.delete', { id: c.id }); loadCats();
                 }, 'Category deleted.')}><Trash2 size={15} color="var(--danger)" /></button>
               </div>))}
@@ -191,27 +215,31 @@ function ReportBlock({ name, title, from, to }: { name: string; title: string; f
   const columns: string[] = data?.columns ?? [];
   const rows: Row[] = Array.isArray(data?.rows) ? data.rows : [];
   return (
-    <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
-      <h3 style={{ padding: '16px 18px 4px' }}>{title}</h3>
+    <div className="card chart-card" style={{ padding: 0, overflow: 'hidden' }}>
+      <div className="card-head" style={{ padding: '16px 18px 4px' }}>
+        <h3 className="grow">{title}</h3>
+        <span className="chip">{from} → {to}</span>
+      </div>
       {loading && <Spinner />}
       {error && <div style={{ padding: 16 }}><ErrorBox msg={error} onRetry={reload} /></div>}
       {!loading && !error && (rows.length === 0
         ? <Empty msg="No data for this period." />
         : (
           <table style={{ minWidth: 0 }}>
-            <thead><tr>{columns.map((c) => <th key={c}>{titleCase(c)}</th>)}</tr></thead>
+            <thead><tr>{columns.map((c) => (
+              <th key={c} className={/paisa|amount|total|balance/i.test(c) ? 'right' : ''}>{titleCase(c)}</th>))}</tr></thead>
             <tbody>{rows.map((r, i) => (
               <tr key={i}>{columns.map((c) => (
-                <td key={c} className={/paisa|amount|total|balance/i.test(c) ? 'right nowrap' : ''}>
+                <td key={c} className={/paisa|amount|total|balance/i.test(c) ? 'right nowrap money' : ''}>
                   {/paisa/i.test(c) ? fmtMoney(r[c]) : String(r[c] ?? '—')}</td>))}
               </tr>))}
-              {data?.totals && (
-                <tr style={{ fontWeight: 750 }}>{columns.map((c, i) => (
-                  <td key={c} className={i > 0 ? 'right nowrap' : ''}>
-                    {i === 0 ? 'Total' : data.totals[c] !== undefined
-                      ? (/paisa/i.test(c) ? fmtMoney(data.totals[c]) : String(data.totals[c])) : ''}</td>))}
-                </tr>)}
             </tbody>
+            {data?.totals && (
+              <tfoot><tr>{columns.map((c, i) => (
+                <td key={c} className={i > 0 ? 'right nowrap money' : ''}>
+                  {i === 0 ? 'Total' : data.totals[c] !== undefined
+                    ? (/paisa/i.test(c) ? fmtMoney(data.totals[c]) : String(data.totals[c])) : ''}</td>))}
+              </tr></tfoot>)}
           </table>
         ))}
     </div>
@@ -223,13 +251,17 @@ export function Accounting() {
   const [to, setTo] = useState(todayISO());
   return (
     <div>
-      <PageHead title="Accounting" sub="Profit & loss, cash flow and dues — derived from the ledger, never double-counted.">
+      <PageHead eyebrow="Finance · Accounting" title="Accounting" sub="Profit & loss, cash flow and dues — derived from the ledger, never double-counted.">
         <div className="row">
+          <label style={{ margin: 0 }}>From</label>
           <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} style={{ width: 'auto' }} />
           <span className="muted">to</span>
           <input type="date" value={to} onChange={(e) => setTo(e.target.value)} style={{ width: 'auto' }} />
         </div>
       </PageHead>
+      <div className="banner" style={{ marginBottom: 16 }}><Landmark size={16} />
+        <span>Order revenue, collected cash, advances, COD and courier receivables are kept separate —
+          these statements are derived from the ledger for the selected period.</span></div>
       <div className="grid cols2" style={{ alignItems: 'start', marginBottom: 16 }}>
         <ReportBlock name="profit-loss" title="Profit & Loss" from={from} to={to} />
         <ReportBlock name="cash-flow" title="Cash Flow" from={from} to={to} />
@@ -239,9 +271,12 @@ export function Accounting() {
       <CrudPage entity="accounts" module="accounting" title="Accounts"
         sub="Cash, bank and mobile banking (bKash / Nagad / Rocket) accounts."
         columns={[
-          { label: 'Account', render: (a) => <><b>{nameOf(a)}</b>
-            <div className="muted small">{titleCase(v(a, 'type') ?? '')}</div></> },
-          { label: 'Balance', right: true, render: (a) => <b>{fmtMoney(v(a, 'balancePaisa', 'balance_paisa', 'balance'))}</b> },
+          { label: 'Account', render: (a) => (
+            <div className="row"><span className="avatar" aria-hidden>{initials(nameOf(a))}</span>
+              <div><b>{nameOf(a)}</b>
+                <div className="muted small">{titleCase(v(a, 'type') ?? '')}</div></div></div>) },
+          { label: 'Type', render: (a) => <span className="badge info"><span className="pill-dot" />{titleCase(v(a, 'type') ?? '—')}</span> },
+          { label: 'Balance', right: true, render: (a) => <b className="money">{fmtMoney(v(a, 'balancePaisa', 'balance_paisa', 'balance'))}</b> },
         ]}
         fields={[
           { key: 'name', label: 'Account name', required: true, placeholder: 'e.g. Cash drawer, bKash personal' },

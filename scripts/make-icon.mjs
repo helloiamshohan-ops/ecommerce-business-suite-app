@@ -5,7 +5,7 @@
  * Why not convert build/icon.svg with an external tool? CI must not depend on
  * ImageMagick/Inkscape being present on the runner, and no image library is in
  * package.json. This script therefore rasterises the *same geometry* as
- * build/icon.svg procedurally (rounded-square emerald tile + gold geometric Z)
+ * build/icon.svg procedurally (rounded-square emerald tile + split-ribbon gold Z)
  * using only Node built-ins, encodes PNGs with node:zlib, and packs them into
  * a Windows ICO container. If you change the SVG geometry/colours, mirror the
  * change here — the constants below match the SVG one-for-one.
@@ -23,14 +23,21 @@ const SS = 4; // supersampling factor per axis for anti-aliasing
 
 // --- Mark geometry, in the SVG's 512x512 coordinate space -------------------
 const TILE = { x: 16, y: 16, w: 480, h: 480, r: 112 };
-// Z polyline (stroke width 62, round caps/joins): M150 150 H362 L196 362 H362
-const Z_POINTS = [[150, 150], [362, 150], [196, 362], [362, 362]];
-const Z_HALF = 62 / 2;
+// Hairline gold inset frame: rect x31 y31 450x450 rx98, stroke 3, opacity .38
+const FRAME = { x: 31, y: 31, w: 450, h: 450, r: 98 };
+// Split-ribbon Z polygons (bar thickness 68, chamfered outer corners,
+// emerald cut across the diagonal), matching the SVG paths one-for-one:
+//   upper: M150 128 H362 L384 150 V196 L319 246 H219 L284 196 H128 V150 Z
+//   lower: M293 266 L228 316 H384 V362 L362 384 H150 L128 362 V316 L193 266 Z
+const Z_UPPER = [[150,128],[362,128],[384,150],[384,196],[319,246],[219,246],[284,196],[128,196],[128,150]];
+const Z_LOWER = [[293,266],[228,316],[384,316],[384,362],[362,384],[150,384],[128,362],[128,316],[193,266]];
 
 const hex = (h) => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
 // Gradient stops, matching the SVG <linearGradient> definitions.
-const BG_STOPS = [[0, hex('#0B6B4F')], [0.55, hex('#064E3B')], [1, hex('#04241C')]]; // diagonal
-const GOLD_STOPS = [[0, hex('#F6D365')], [0.55, hex('#E8B33C')], [1, hex('#C98A1B')]]; // vertical
+const BG_STOPS = [[0, hex('#0E7A5C')], [0.45, hex('#065F46')], [0.78, hex('#04382A')], [1, hex('#02231A')]]; // diagonal
+const GOLD_TOP_STOPS = [[0, hex('#FFE9A8')], [0.45, hex('#F3C94E')], [1, hex('#D99A22')]];
+const GOLD_BOTTOM_STOPS = [[0, hex('#E8B33C')], [0.55, hex('#C98A1B')], [1, hex('#9A6508')]];
+const FRAME_RGB = hex('#E8B33C');
 
 function gradient(stops, t) {
   t = Math.min(1, Math.max(0, t));
@@ -45,31 +52,41 @@ function gradient(stops, t) {
   return stops[stops.length - 1][1];
 }
 
-function insideRoundedRect(x, y) {
-  const { x: tx, y: ty, w, h, r } = TILE;
+function insideRoundedRect(x, y, rect = TILE) {
+  const { x: tx, y: ty, w, h, r } = rect;
   const cx = Math.min(Math.max(x, tx + r), tx + w - r);
   const cy = Math.min(Math.max(y, ty + r), ty + h - r);
   return (x - cx) ** 2 + (y - cy) ** 2 <= r * r && x >= tx && x <= tx + w && y >= ty && y <= ty + h;
 }
 
-function distToSegment(px, py, [ax, ay], [bx, by]) {
-  const dx = bx - ax, dy = by - ay;
-  const t = Math.min(1, Math.max(0, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy)));
-  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+function insidePolygon(x, y, poly) {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, yi] = poly[i], [xj, yj] = poly[j];
+    if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
 }
 
 function sample(x, y) {
   // Returns [r,g,b,a] floats 0..255 for one point in 512-space, or null.
   if (!insideRoundedRect(x, y)) return null;
   let rgb = gradient(BG_STOPS, (x + y) / 1024);
-  // Top sheen: white 0.16 alpha fading to 0 at 45% height (SVG #sheen).
-  const sheen = 0.16 * Math.max(0, 1 - y / (512 * 0.45));
+  // Top sheen: white 0.18 alpha fading to 0 at 42% height (SVG #sheen).
+  const sheen = 0.18 * Math.max(0, 1 - y / (512 * 0.42));
   rgb = rgb.map((v) => v + (255 - v) * sheen);
-  for (let i = 0; i < Z_POINTS.length - 1; i++) {
-    if (distToSegment(x, y, Z_POINTS[i], Z_POINTS[i + 1]) <= Z_HALF) {
-      rgb = gradient(GOLD_STOPS, y / 512);
-      break;
-    }
+  // Hairline gold inset frame (stroke centred on the FRAME rect edge).
+  const inset = { x: FRAME.x + 1.5, y: FRAME.y + 1.5, w: FRAME.w - 3, h: FRAME.h - 3, r: FRAME.r - 1.5 };
+  const outset = { x: FRAME.x - 1.5, y: FRAME.y - 1.5, w: FRAME.w + 3, h: FRAME.h + 3, r: FRAME.r + 1.5 };
+  if (insideRoundedRect(x, y, outset) && !insideRoundedRect(x, y, inset)) {
+    rgb = rgb.map((v, k) => v + (FRAME_RGB[k] - v) * 0.38);
+  }
+  // Split-ribbon Z facets. SVG gradients run (0,0)->(0.35,1) in object
+  // bounding-box space; approximated here in 512-space, visually identical.
+  if (insidePolygon(x, y, Z_UPPER)) {
+    rgb = gradient(GOLD_TOP_STOPS, (y - 128) / 118 * 0.85 + (x - 128) / 256 * 0.15);
+  } else if (insidePolygon(x, y, Z_LOWER)) {
+    rgb = gradient(GOLD_BOTTOM_STOPS, (y - 266) / 118 * 0.85 + (x - 128) / 256 * 0.15);
   }
   return [...rgb, 255];
 }

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Download, Upload } from 'lucide-react';
+import { AlertTriangle, Download, PackageCheck, Upload } from 'lucide-react';
 import { call } from '../api';
 import { CrudPage } from '../components/crud';
 import { Empty, ErrorBox, Field, Modal, PageHead, SearchInput, Spinner, StatusBadge, useAction, useLoad, useUi } from '../components/ui';
@@ -7,6 +7,7 @@ import { useApp } from '../context';
 import type { Row } from '../types';
 import { asRows, downloadText, fmtDateTime, fmtMoney, fmtNum, nameOf, rowsToCsv, titleCase, v } from '../utils';
 
+const initials = (name: string) => name.trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '?';
 const stockOf = (p: Row) => Number(v(p, 'stock', 'currentStock', 'current_stock', 'quantity') ?? 0);
 const minOf = (p: Row) => Number(v(p, 'minStock', 'min_stock', 'minimumStock') ?? 0);
 
@@ -33,24 +34,34 @@ export function Products() {
 
   return (
     <div>
-      <div className="row" style={{ justifyContent: 'flex-end', gap: 8, marginBottom: -46, position: 'relative', zIndex: 1, paddingRight: 190 }}>
-        {can('products', 'export') && <button className="btn" onClick={exportCsv}><Download size={15} /> CSV</button>}
-        {can('products', 'create') && <button className="btn" onClick={() => setImportOpen(true)}><Upload size={15} /> Import CSV</button>}
-      </div>
+      <div className="page-eyebrow">Catalogue · Products</div>
+      {(can('products', 'export') || can('products', 'create')) && (
+        <div className="toolbar filter-bar">
+          <span className="muted small grow">Import or export your catalogue as CSV. Use “Add product” below to create one product at a time.</span>
+          {can('products', 'export') && <button className="btn outline" onClick={exportCsv}><Download size={15} /> Export CSV</button>}
+          {can('products', 'create') && <button className="btn outline" onClick={() => setImportOpen(true)}><Upload size={15} /> Import CSV</button>}
+        </div>)}
       <CrudPage entity="products" module="products" title="Products"
         sub="Catalogue, pricing, variants and stock levels."
         searchPlaceholder="Search name, SKU, barcode…"
         columns={[
-          { label: 'Product', render: (p) => <><b>{nameOf(p)}</b>
-            <div className="muted small">{[v(p, 'sku'), v(p, 'barcode'), v(p, 'categoryName', 'category')].filter(Boolean).join(' · ') || '—'}</div></> },
-          { label: 'Variant', render: (p) => [v(p, 'size'), v(p, 'color'), v(p, 'model')].filter(Boolean).join(' / ') || '—' },
-          { label: 'Purchase', right: true, render: (p) => fmtMoney(v(p, 'purchasePricePaisa', 'purchase_price_paisa')) },
-          { label: 'Selling', right: true, render: (p) => <b>{fmtMoney(v(p, 'sellingPricePaisa', 'selling_price_paisa'))}</b> },
+          { label: 'Product', render: (p) => (
+            <div className="row">
+              <span className="avatar" aria-hidden>{initials(nameOf(p))}</span>
+              <div><b>{nameOf(p)}</b>
+                <div className="muted small">{[v(p, 'sku'), v(p, 'barcode'), v(p, 'categoryName', 'category')].filter(Boolean).join(' · ') || '—'}</div></div>
+            </div>) },
+          { label: 'Variant', render: (p) => {
+            const variant = [v(p, 'size'), v(p, 'color'), v(p, 'model')].filter(Boolean).join(' / ');
+            return variant ? <span className="chip">{variant}</span> : <span className="muted">—</span>;
+          } },
+          { label: 'Purchase', right: true, render: (p) => <span className="money muted">{fmtMoney(v(p, 'purchasePricePaisa', 'purchase_price_paisa'))}</span> },
+          { label: 'Selling', right: true, render: (p) => <b className="money">{fmtMoney(v(p, 'sellingPricePaisa', 'selling_price_paisa'))}</b> },
           { label: 'Stock', right: true, render: (p) => {
             const s = stockOf(p);
-            return s <= 0 ? <span className="badge danger">Out of stock</span>
-              : s <= minOf(p) ? <span className="badge warn">Low: {fmtNum(s)}</span>
-              : <span className="badge ok">{fmtNum(s)}</span>;
+            return s <= 0 ? <span className="badge danger"><span className="pill-dot" />Out of stock</span>
+              : s <= minOf(p) ? <span className="badge warn"><span className="pill-dot" />Low: <span className="num">{fmtNum(s)}</span></span>
+              : <span className="badge ok"><span className="pill-dot" /><span className="num">{fmtNum(s)}</span></span>;
           } },
           { label: 'Status', render: (p) => <StatusBadge status={p.status ?? 'active'} /> },
         ]}
@@ -87,7 +98,8 @@ export function Products() {
                 res?.errors?.length ? 'error' : 'ok');
               setImportOpen(false);
             })}>Import</button></>}>
-          <p className="muted small">Paste CSV with a header row (name, sku, barcode, category, purchasePricePaisa, sellingPricePaisa, stock, minStock…), or choose a file.</p>
+          <div className="banner" style={{ marginBottom: 14 }}><Upload size={16} />
+            <span>Paste CSV with a header row (name, sku, barcode, category, purchasePricePaisa, sellingPricePaisa, stock, minStock…), or choose a file. Prices are in paisa.</span></div>
           <input type="file" accept=".csv,text/csv" style={{ marginBottom: 10 }}
             onChange={(e) => e.target.files?.[0]?.text().then(setCsv)} />
           <textarea value={csv} onChange={(e) => setCsv(e.target.value)} placeholder="name,sku,sellingPricePaisa,stock&#10;Example T-Shirt,TS-001,55000,20" style={{ minHeight: 150 }} />
@@ -110,14 +122,29 @@ export function Inventory() {
   const { data, error, loading, reload } = useLoad(
     () => call('products.list', { search: effective || undefined, limit: 500 }), [effective]);
   const products = asRows(data);
+  const outCount = products.filter((p) => stockOf(p) <= 0).length;
+  const lowCount = products.filter((p) => stockOf(p) > 0 && stockOf(p) <= minOf(p)).length;
+  const stockValue = products.reduce((s, p) =>
+    s + stockOf(p) * Number(v(p, 'purchasePricePaisa', 'purchase_price_paisa') ?? 0), 0);
   const moves = useLoad(
     () => movementsFor ? call('inventory.movements', { productId: movementsFor.id }) : Promise.resolve([]),
     [movementsFor?.id]);
 
   return (
     <div>
-      <PageHead title="Inventory" sub="Stock levels, adjustments, damage and movement history." />
-      <div className="toolbar"><SearchInput value={search} onChange={setSearch} placeholder="Search products…" /></div>
+      <PageHead eyebrow="Catalogue · Stock" title="Inventory" sub="Stock levels, adjustments, damage and movement history." />
+      <div className="toolbar filter-bar">
+        <SearchInput value={search} onChange={setSearch} placeholder="Search products…" />
+        <span className="grow" />
+        <span className="chip"><PackageCheck size={14} /> <span className="num">{fmtNum(products.length)}</span> products shown</span>
+        <span className="chip">Stock value (cost) <b className="money">{fmtMoney(stockValue)}</b></span>
+      </div>
+      {!loading && !error && (outCount > 0 || lowCount > 0) && (
+        <div className={`banner ${outCount > 0 ? 'danger' : 'warn'}`} style={{ marginBottom: 14 }}>
+          <AlertTriangle size={16} />
+          <span>{outCount > 0 && <><b className="num">{fmtNum(outCount)}</b> product(s) out of stock. </>}
+            {lowCount > 0 && <><b className="num">{fmtNum(lowCount)}</b> product(s) at or below minimum stock — consider restocking.</>}</span>
+        </div>)}
       {loading && <Spinner />}
       {error && <ErrorBox msg={error} onRetry={reload} />}
       {!loading && !error && (products.length === 0
@@ -130,21 +157,29 @@ export function Inventory() {
               const s = stockOf(p);
               return (
                 <tr key={p.id}>
-                  <td><b>{nameOf(p)}</b><div className="muted small">{v(p, 'sku') ?? ''}</div></td>
-                  <td className="right">{fmtNum(s)}</td>
-                  <td className="right">{fmtNum(v(p, 'reservedStock', 'reserved_stock') ?? 0)}</td>
-                  <td className="right">{fmtNum(minOf(p))}</td>
-                  <td className="right">{fmtMoney(s * Number(v(p, 'purchasePricePaisa', 'purchase_price_paisa') ?? 0))}</td>
-                  <td>{s <= 0 ? <span className="badge danger">Out of stock</span>
-                    : s <= minOf(p) ? <span className="badge warn">Low stock</span>
-                    : <span className="badge ok">In stock</span>}</td>
-                  <td className="nowrap">
-                    <button className="btn sm" onClick={() => setMovementsFor(p)}>Movements</button>{' '}
+                  <td><div className="row"><span className="avatar" aria-hidden>{initials(nameOf(p))}</span>
+                    <div><b>{nameOf(p)}</b><div className="muted small">{v(p, 'sku') ?? ''}</div></div></div></td>
+                  <td className="right num"><b>{fmtNum(s)}</b></td>
+                  <td className="right num muted">{fmtNum(v(p, 'reservedStock', 'reserved_stock') ?? 0)}</td>
+                  <td className="right num muted">{fmtNum(minOf(p))}</td>
+                  <td className="right money">{fmtMoney(s * Number(v(p, 'purchasePricePaisa', 'purchase_price_paisa') ?? 0))}</td>
+                  <td>{s <= 0 ? <span className="badge danger"><span className="pill-dot" />Out of stock</span>
+                    : s <= minOf(p) ? <span className="badge warn"><span className="pill-dot" />Low stock</span>
+                    : <span className="badge ok"><span className="pill-dot" />In stock</span>}</td>
+                  <td className="nowrap right">
+                    <button className="btn sm outline" onClick={() => setMovementsFor(p)}>Movements</button>{' '}
                     {can('inventory', 'edit') && (
                       <button className="btn sm primary" onClick={() => { setAdjust(p); setDelta(''); setReason(''); }}>Adjust</button>)}
                   </td>
                 </tr>);
             })}</tbody>
+            <tfoot><tr>
+              <td><span className="num">{fmtNum(products.length)}</span> product(s) shown</td>
+              <td className="right num">{fmtNum(products.reduce((sum, p) => sum + stockOf(p), 0))}</td>
+              <td colSpan={2} />
+              <td className="right money">{fmtMoney(stockValue)}</td>
+              <td colSpan={2} className="muted small">Total stock value at cost (shown)</td>
+            </tr></tfoot>
           </table></div>
         ))}
       {adjust && (
@@ -154,8 +189,12 @@ export function Inventory() {
               await call('inventory.adjust', { productId: adjust.id, delta: parseInt(delta) || 0, type, reason });
               setAdjust(null); reload();
             }, 'Stock adjusted.')}>Apply adjustment</button></>}>
-          <p className="muted">Current stock: <b>{fmtNum(stockOf(adjust))}</b>. Use a negative quantity for damage, loss or correction out.</p>
-          <div className="grid cols2">
+          <div className="kv">
+            <span className="kv-k">Current stock</span><span className="kv-v num">{fmtNum(stockOf(adjust))}</span>
+            <span className="kv-k">Minimum stock alert</span><span className="kv-v num">{fmtNum(minOf(adjust))}</span>
+          </div>
+          <p className="muted small">Use a negative quantity for damage, loss or correction out.</p>
+          <div className="grid cols2 form-grid">
             <Field label="Quantity change (+ / −)"><input type="number" value={delta} placeholder="e.g. 10 or -2"
               onChange={(e) => setDelta(e.target.value)} /></Field>
             <Field label="Type"><select value={type} onChange={(e) => setType(e.target.value)}>
@@ -176,8 +215,8 @@ export function Inventory() {
             : <table style={{ minWidth: 0 }}><thead><tr><th>Date</th><th>Type</th><th className="right">Change</th><th>Reason / reference</th></tr></thead>
               <tbody>{asRows(moves.data).map((m, i) => (
                 <tr key={m.id ?? i}><td className="nowrap">{fmtDateTime(v(m, 'createdAt', 'created_at', 'date'))}</td>
-                  <td>{titleCase(v(m, 'type') ?? 'movement')}</td>
-                  <td className="right">{Number(v(m, 'delta', 'qty', 'quantity') ?? 0) > 0 ? '+' : ''}{fmtNum(v(m, 'delta', 'qty', 'quantity'))}</td>
+                  <td><span className="badge info">{titleCase(v(m, 'type') ?? 'movement')}</span></td>
+                  <td className="right num"><b>{Number(v(m, 'delta', 'qty', 'quantity') ?? 0) > 0 ? '+' : ''}{fmtNum(v(m, 'delta', 'qty', 'quantity'))}</b></td>
                   <td>{v(m, 'reason', 'note', 'reference') ?? '—'}</td></tr>))}
               </tbody></table>)}
         </Modal>

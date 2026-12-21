@@ -7,6 +7,22 @@ Releases are extracted from this file (see docs/RELEASE.md).
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-21
+
+Owner test release 2. **Pre-release: for owner acceptance testing, not yet
+for sale.**
+
+### Changed
+- Premium main-app UI redesign to License Generator standard: emerald/gold
+  design system, grouped sidebar, executive dashboard, polished tables,
+  forms, modals, settings; light and dark themes; fluid fullscreen layout.
+- New split-ribbon gold Z app icon, legible at 16-256 px.
+
+### Fixed
+- "Add product" button was not clickable (overlay intercepting clicks);
+  same overlay bug fixed on Expenses. All primary Add/Create buttons
+  click-tested at 1920x1080 and 1280x800.
+
 ## [0.1.0] - 2026-12-21
 
 Initial test release. **Pre-release: for owner acceptance testing, not yet

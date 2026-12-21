@@ -2,28 +2,47 @@
   <title>Zorvian Commerce Suite</title>
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#0B6B4F"/>
-      <stop offset="0.55" stop-color="#064E3B"/>
-      <stop offset="1" stop-color="#04241C"/>
+      <stop offset="0" stop-color="#0E7A5C"/>
+      <stop offset="0.45" stop-color="#065F46"/>
+      <stop offset="0.78" stop-color="#04382A"/>
+      <stop offset="1" stop-color="#02231A"/>
     </linearGradient>
-    <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#F6D365"/>
-      <stop offset="0.55" stop-color="#E8B33C"/>
-      <stop offset="1" stop-color="#C98A1B"/>
+    <!-- Upper ribbon: bright, light-catching gold -->
+    <linearGradient id="goldTop" x1="0" y1="0" x2="0.35" y2="1">
+      <stop offset="0" stop-color="#FFE9A8"/>
+      <stop offset="0.45" stop-color="#F3C94E"/>
+      <stop offset="1" stop-color="#D99A22"/>
+    </linearGradient>
+    <!-- Lower ribbon: deeper, shadowed gold -->
+    <linearGradient id="goldBottom" x1="0" y1="0" x2="0.35" y2="1">
+      <stop offset="0" stop-color="#E8B33C"/>
+      <stop offset="0.55" stop-color="#C98A1B"/>
+      <stop offset="1" stop-color="#9A6508"/>
     </linearGradient>
     <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.16"/>
-      <stop offset="0.45" stop-color="#FFFFFF" stop-opacity="0"/>
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.18"/>
+      <stop offset="0.42" stop-color="#FFFFFF" stop-opacity="0"/>
     </linearGradient>
   </defs>
-  <!-- Rounded-square tile -->
+
+  <!-- Deep-emerald rounded-square tile -->
   <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#bg)"/>
   <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#sheen)"/>
+  <!-- Hairline gold inset frame -->
+  <rect x="31" y="31" width="450" height="450" rx="98" fill="none"
+        stroke="#E8B33C" stroke-opacity="0.38" stroke-width="3"/>
   <rect x="17.5" y="17.5" width="477" height="477" rx="110" fill="none"
         stroke="#FFFFFF" stroke-opacity="0.14" stroke-width="3"/>
-  <!-- Bold geometric Z: top bar, diagonal, bottom bar.
-       Geometry is mirrored exactly by scripts/make-icon.mjs, which
-       rasterises this mark into build/icon.ico for electron-builder. -->
-  <path d="M150 150 H362 L196 362 H362" fill="none" stroke="url(#gold)"
-        stroke-width="62" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Split-ribbon Z: two chamfered gold facets separated by an emerald
+       cut across the diagonal, like a folded metal ribbon. Bar thickness
+       68/512 keeps the letterform bold and legible at 16 px. Geometry is
+       mirrored exactly by scripts/make-icon.mjs, which rasterises this
+       mark into build/icon.ico for electron-builder. -->
+  <!-- Upper ribbon: top bar + upper diagonal -->
+  <path d="M150 128 H362 L384 150 V196 L319 246 H219 L284 196 H128 V150 Z"
+        fill="url(#goldTop)"/>
+  <!-- Lower ribbon: lower diagonal + bottom bar -->
+  <path d="M293 266 L228 316 H384 V362 L362 384 H150 L128 362 V316 L193 266 Z"
+        fill="url(#goldBottom)"/>
 </svg>
