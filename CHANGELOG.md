@@ -7,11 +7,12 @@ Releases are extracted from this file (see docs/RELEASE.md).
 
 ## [Unreleased]
 
-## [0.1.0] - Unreleased
+## [0.1.0] - 2026-12-21
 
-Initial development version. **Pre-release: not yet published, not for sale
-or customer deployment.** A production release requires the licensing key
-ceremony and full acceptance verification in docs/RELEASE.md.
+Initial test release. **Pre-release: for owner acceptance testing, not yet
+for sale or customer deployment.** Production licensing key is embedded;
+full acceptance verification (real-Windows run, activation loop, printing,
+LAN) is in progress per docs/RELEASE.md.
 
 ### Added
 

@@ -118,7 +118,8 @@ tbody tr:hover{background:var(--surface2)}
 .auth{min-height:100vh;display:grid;place-items:center;padding:22px;
   background:radial-gradient(900px 500px at 15% 0%,rgba(14,159,138,.28),transparent),
              radial-gradient(900px 500px at 90% 100%,rgba(37,99,235,.28),transparent),var(--bg)}
-.auth .card{width:100%;max-width:470px;padding:30px}
+.auth .card{width:100%;max-width:min(720px,94vw);padding:clamp(28px,4vw,48px)}
+@media (min-width:1500px){.auth .card{max-width:820px}.auth{font-size:16px}}
 .auth .brand{padding:0 0 18px} .auth .brand b{color:var(--text)} .auth .brand span{color:var(--muted);opacity:1}
 .device-id{font-family:ui-monospace,Consolas,monospace;background:var(--surface2);border:1px dashed var(--border);
   border-radius:10px;padding:11px 13px;word-break:break-all;font-size:12.5px}

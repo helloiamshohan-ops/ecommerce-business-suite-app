@@ -104,7 +104,7 @@ function Setup({ onDone }: { onDone: () => void }) {
     }, 'Business set up. Welcome to Zorvian!');
   }
   return (
-    <div className="auth"><div className="card" style={{ maxWidth: 560 }}>
+    <div className="auth"><div className="card" style={{ maxWidth: 'min(820px,94vw)' }}>
       <Brand />
       <h1 style={{ fontSize: 20 }}>Set up your business</h1>
       <p className="muted">First-run setup — create your business profile and the owner (admin) account.</p>
@@ -139,7 +139,7 @@ function Login({ status, onDone }: { status: SystemStatus; onDone: () => void })
     onDone();
   }, 'Signed in.');
   return (
-    <div className="auth"><div className="card" style={{ maxWidth: 420 }}>
+    <div className="auth"><div className="card" style={{ maxWidth: 'min(520px,94vw)' }}>
       <Brand />
       <h1 style={{ fontSize: 20 }}>{nameOf(status.business, 'Welcome back')}</h1>
       <p className="muted">Sign in to Zorvian Commerce Suite.</p>
