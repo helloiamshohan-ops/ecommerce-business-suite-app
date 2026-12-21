@@ -68,6 +68,8 @@ jobs:
         run: npx electron-builder --win --x64
       - name: Package License Generator (portable)
         run: npx electron-builder --win --x64 --config electron-builder.license.json
+      - name: Package Demo (portable, view-only)
+          run: npx electron-builder --win --x64 --config electron-builder.demo.json
       - name: Collect release assets and SHA-256 checksums
         shell: bash
         run: |
@@ -75,6 +77,7 @@ jobs:
           mkdir -p release-assets
           cp release/*.exe release-assets/
           cp release-license/*.exe release-assets/
+          cp release-demo/*.exe release-assets/
           cp README.md release-assets/
           cd release-assets
           sha256sum *.exe > SHA256SUMS.txt
