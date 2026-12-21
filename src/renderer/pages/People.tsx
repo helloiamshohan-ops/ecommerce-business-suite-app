@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Banknote, History, Receipt, Scale } from 'lucide-react';
 import { call } from '../api';
 import { CrudPage } from '../components/crud';
+import { PrintModal, RiskBadge } from './Wave2';
 import { Empty, ErrorBox, Modal, Spinner, StatusBadge, useLoad } from '../components/ui';
 import type { Row } from '../types';
 import { enumLabel, formatDateLang, useI18n, type TranslationKey } from '../i18n';
@@ -94,6 +95,7 @@ function HistoryModal({ entity, row, onClose }: { entity: string; row: Row; onCl
 export function Customers() {
   const { t, lang } = useI18n();
   const [history, setHistory] = useState<Row | null>(null);
+  const [statement, setStatement] = useState<Row | null>(null);
   return (
     <div>
       <CrudPage entity="customers" module="customers" eyebrow={t('people.customersEyebrow')} title={t('customers.title')}
@@ -101,8 +103,9 @@ export function Customers() {
         sub={t('customers.sub')}
         searchPlaceholder={t('customers.searchPlaceholder')}
         onRowClick={setHistory}
-        extraActions={(r) => (
-          <button className="icon-btn ghost" title={t('common.history')} onClick={() => setHistory(r)}><History size={16} /></button>)}
+        extraActions={(r) => (<>
+          <button className="icon-btn ghost" title={t('people.statement')} onClick={() => setStatement(r)}><Receipt size={16} /></button>
+          <button className="icon-btn ghost" title={t('common.history')} onClick={() => setHistory(r)}><History size={16} /></button></>)}
         columns={[
           { label: t('customers.customer'), render: (c) => personCell(c,
             [v(c, 'phone'), humanCode(c, 'code') ? `#${humanCode(c, 'code')}` : null].filter(Boolean).join(' · ')) },
@@ -111,6 +114,12 @@ export function Customers() {
             const cat = String(v(c, 'category', 'type') ?? 'regular').toLowerCase();
             return <span className={`badge ${CATEGORY_TONE[cat] ?? 'info'}`}><span className="pill-dot" />{enumLabel(lang, cat)}</span>;
           } },
+          { label: t('orders.customerRisk'), render: (c) => (
+            <RiskBadge risk={{ riskFlag: v(c, 'riskFlag', 'risk_flag') }} />) },
+          { label: t('customers.creditLimit'), right: true, render: (c) =>
+            v(c, 'creditLimitPaisa', 'credit_limit_paisa') == null
+              ? <span className="muted">{t('customers.noLimit')}</span>
+              : moneyOrDash(v(c, 'creditLimitPaisa', 'credit_limit_paisa')) },
           { label: t('customers.totalPurchases'), right: true, render: (c) => moneyOrDash(v(c, 'totalPurchasePaisa', 'totalPurchasedPaisa', 'totalPurchase')) },
           { label: t('common.due'), right: true, render: dueCell },
         ]}
@@ -120,12 +129,25 @@ export function Customers() {
           { key: 'altPhone', label: t('common.altPhone'), readKeys: ['altPhone', 'alt_phone'] },
           { key: 'category', label: t('common.category'), type: 'select', options: [
             { value: 'regular', label: t('enum.regular') }, { value: 'vip', label: t('enum.vip') },
-            { value: 'new', label: t('enum.new') }, { value: 'risky', label: t('enum.risky') }] },
+            { value: 'new', label: t('enum.new') }, { value: 'risky', label: t('enum.risky') },
+            { value: 'wholesale', label: t('customers.wholesale') }] },
+          { key: 'creditLimitPaisa', label: `${t('customers.creditLimit')} ৳`, type: 'money',
+            nullableMoney: true, readKeys: ['creditLimitPaisa', 'credit_limit_paisa'],
+            help: t('customers.creditLimitHelp') },
+          { key: 'riskFlag', label: t('customers.riskFlag'), type: 'select',
+            readKeys: ['riskFlag', 'risk_flag'], options: [
+              { value: 'none', label: t('risk.none') },
+              { value: 'watch', label: t('risk.watch') },
+              { value: 'blacklisted', label: t('risk.blacklisted') }] },
+          { key: 'riskNote', label: t('customers.riskNote'), readKeys: ['riskNote', 'risk_note'] },
           { key: 'tags', label: t('products.tags') },
           { key: 'address', label: t('common.address'), type: 'textarea' },
           { key: 'notes', label: t('common.notes'), type: 'textarea' },
         ]} />
       {history && <HistoryModal entity="customers" row={history} onClose={() => setHistory(null)} />}
+      {statement && <PrintModal title={t('people.statement')}
+        params={{ kind: 'a4-statement', partyType: 'customer', partyId: statement.id }}
+        onClose={() => setStatement(null)} />}
     </div>
   );
 }
@@ -133,6 +155,7 @@ export function Customers() {
 export function Suppliers() {
   const { t } = useI18n();
   const [history, setHistory] = useState<Row | null>(null);
+  const [statement, setStatement] = useState<Row | null>(null);
   return (
     <div>
       <CrudPage entity="suppliers" module="suppliers" eyebrow={t('people.suppliersEyebrow')} title={t('suppliers.title')}
@@ -140,8 +163,9 @@ export function Suppliers() {
         sub={t('suppliers.sub')}
         searchPlaceholder={t('suppliers.searchPlaceholder')}
         onRowClick={setHistory}
-        extraActions={(r) => (
-          <button className="icon-btn ghost" title={t('common.history')} onClick={() => setHistory(r)}><History size={16} /></button>)}
+        extraActions={(r) => (<>
+          <button className="icon-btn ghost" title={t('people.statement')} onClick={() => setStatement(r)}><Receipt size={16} /></button>
+          <button className="icon-btn ghost" title={t('common.history')} onClick={() => setHistory(r)}><History size={16} /></button></>)}
         columns={[
           { label: t('suppliers.supplier'), render: (s) => personCell(s, [v(s, 'company'), v(s, 'phone')].filter(Boolean).join(' · ')) },
           { label: t('common.address'), render: (s) => <span className="muted">{v(s, 'address') ?? '—'}</span> },
@@ -158,6 +182,9 @@ export function Suppliers() {
           { key: 'notes', label: t('common.notes'), type: 'textarea' },
         ]} />
       {history && <HistoryModal entity="suppliers" row={history} onClose={() => setHistory(null)} />}
+      {statement && <PrintModal title={t('people.statement')}
+        params={{ kind: 'a4-statement', partyType: 'supplier', partyId: statement.id }}
+        onClose={() => setStatement(null)} />}
     </div>
   );
 }

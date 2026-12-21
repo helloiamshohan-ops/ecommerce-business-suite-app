@@ -2,44 +2,12 @@ import { useEffect, useState } from 'react';
 import { AlertTriangle, Bell, Building2, CheckCircle2, Boxes, Clock, Copy, DatabaseBackup, Eye, Globe2, HandCoins, ImagePlus, KeyRound, Network, PackageX, RotateCcw, Truck, Wallet, Pencil, Plus, Printer, Save, ShieldCheck, Trash2, Users as UsersIcon } from 'lucide-react';
 import { call } from '../api';
 import { Empty, ErrorBox, Field, Modal, PageHead, SkeletonRows, Spinner, StatusBadge, useAction, useLoad, useUi } from '../components/ui';
+import { BusinessLogo, MerqoLockup } from '../components/brand';
+import { lanHostLabel, type LanStatus } from '../components/lan';
 import { useApp } from '../context';
 import { LanguageSwitcher, enumLabel, formatDateLang, formatDateTimeLang, moduleLabel, normalizeDigits, notificationLabel, permActionLabel, useI18n, type Lang, type TranslationKey } from '../i18n';
 import { PERMISSION_ACTIONS, PERMISSION_MODULES, type Row } from '../types';
 import { asRows, fmtMoney, fmtNum, nameOf, normalizePhone, parseNum, setFormatSettings, v } from '../utils';
-
-/** Split-ribbon Z — same geometry/gradients as build/icon.svg. */
-function ZorvianMark() {
-  return (
-    <svg viewBox="0 0 512 512" role="img" aria-label="Zorvian Commerce Suite">
-      <defs>
-        <linearGradient id="about-bg" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#0E7A5C" /><stop offset="0.45" stopColor="#065F46" />
-          <stop offset="0.78" stopColor="#04382A" /><stop offset="1" stopColor="#02231A" />
-        </linearGradient>
-        <linearGradient id="about-gold-top" x1="0" y1="0" x2="0.35" y2="1">
-          <stop offset="0" stopColor="#FFE9A8" /><stop offset="0.45" stopColor="#F3C94E" />
-          <stop offset="1" stopColor="#D99A22" />
-        </linearGradient>
-        <linearGradient id="about-gold-bottom" x1="0" y1="0" x2="0.35" y2="1">
-          <stop offset="0" stopColor="#E8B33C" /><stop offset="0.55" stopColor="#C98A1B" />
-          <stop offset="1" stopColor="#9A6508" />
-        </linearGradient>
-        <linearGradient id="about-sheen" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="#FFFFFF" stopOpacity="0.18" />
-          <stop offset="0.42" stopColor="#FFFFFF" stopOpacity="0" />
-        </linearGradient>
-      </defs>
-      <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#about-bg)" />
-      <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#about-sheen)" />
-      <rect x="31" y="31" width="450" height="450" rx="98" fill="none"
-        stroke="#E8B33C" strokeOpacity="0.38" strokeWidth="3" />
-      <rect x="17.5" y="17.5" width="477" height="477" rx="110" fill="none"
-        stroke="#FFFFFF" strokeOpacity="0.14" strokeWidth="3" />
-      <path d="M150 128 H362 L384 150 V196 L319 246 H219 L284 196 H128 V150 Z" fill="url(#about-gold-top)" />
-      <path d="M293 266 L228 316 H384 V362 L362 384 H150 L128 362 V316 L193 266 Z" fill="url(#about-gold-bottom)" />
-    </svg>
-  );
-}
 
 const initials = (name: string) => name.trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '?';
 
@@ -335,7 +303,9 @@ const LOGO_MAX = 2 * 1024 * 1024;
 
 function LogoCard({ locked }: { locked: boolean }) {
   const { t } = useI18n();
-  const { logoDataUrl, setLogoDataUrl } = useApp();
+  const { logoDataUrl, setLogoDataUrl, status, demo } = useApp();
+  const bizName = demo ? t('demo.business') : nameOf(status.business, t('about.yourBusiness'));
+  const [dims, setDims] = useState<{ w: number; h: number } | null>(null);
   const { toast, confirm } = useUi();
   const { run, busy } = useAction();
   const [pending, setPending] = useState<string | null>(null);
@@ -354,11 +324,24 @@ function LogoCard({ locked }: { locked: boolean }) {
       return;
     }
     const reader = new FileReader();
-    reader.onload = () => { setPending(String(reader.result)); setPendingName(file.name); };
+    reader.onload = () => {
+      const url = String(reader.result);
+      setPending(url); setPendingName(file.name);
+      const img = new Image();
+      img.onload = () => setDims({ w: img.naturalWidth, h: img.naturalHeight });
+      img.onerror = () => setDims(null);
+      img.src = url;
+    };
     reader.onerror = () => setError(t('settings.logoReadError'));
     reader.readAsDataURL(file);
   }
 
+  useEffect(() => {
+    if (!logoDataUrl || pending) return;
+    const img = new Image();
+    img.onload = () => setDims({ w: img.naturalWidth, h: img.naturalHeight });
+    img.src = logoDataUrl;
+  }, [logoDataUrl, pending]);
   const shown = pending ?? logoDataUrl;
   return (
     <div className="card">
@@ -372,9 +355,17 @@ function LogoCard({ locked }: { locked: boolean }) {
         <div className="logo-preview" aria-label={shown ? t('settings.logoPreview') : t('settings.noLogoAlt')}>
           {shown
             ? <img src={shown} alt={t('settings.logoAlt')} />
-            : <span className="brand-mark has-mark about-mark" aria-hidden="true"><ZorvianMark /></span>}
+            : <BusinessLogo logo={null} name={bizName} size={72} />}
         </div>
         <div className="grow">
+          {shown && (
+            <div className="logo-size-previews" aria-hidden="true">
+              <BusinessLogo logo={shown} name={bizName} size={56} />
+              <BusinessLogo logo={shown} name={bizName} size={40} />
+              <BusinessLogo logo={shown} name={bizName} size={28} />
+              {dims && <span className="muted small num">
+                {t('settings.logoDimensions', { width: dims.w, height: dims.h })}</span>}
+            </div>)}
           <label>{t('settings.logoFileLabel')}</label>
           <div className="row">
             <label className="btn outline" htmlFor="logo-file"
@@ -426,6 +417,77 @@ function LogoCard({ locked }: { locked: boolean }) {
 }
 
 /* ---------------- Settings ---------------- */
+/* ---- Data health + activity/audit viewer (initiative) ---- */
+function HealthAudit() {
+  const { t, lang } = useI18n();
+  const health = useLoad<Row>(() => call('system.health', {}), []);
+  const audit = useLoad(() => call('audit.list', { limit: 100 })
+    .catch(() => []), []);
+  const rows = asRows(audit.data);
+  const h = health.data;
+  return (<>
+    <div className="card">
+      <div className="card-head"><span className="avatar" aria-hidden>
+        <ShieldCheck size={17} /></span>
+        <div className="grow"><h3>{t('settings.health')}</h3>
+          <p className="muted small">{t('settings.healthSub')}</p></div>
+        <button className="btn sm outline" onClick={() => health.reload()}>
+          {t('settings.healthRecheck')}</button></div>
+      {health.loading && <Spinner />}
+      {health.error && <ErrorBox msg={health.error} onRetry={health.reload} />}
+      {h && <>
+        <div className={`banner ${h.level === 'ok' ? '' : h.level === 'warn' ? 'warn' : 'danger'}`}
+          style={{ marginBottom: 12 }}>
+          <span className="grow"><b>{t(h.level === 'ok' ? 'settings.healthOk'
+            : h.level === 'warn' ? 'settings.healthWarn' : 'settings.healthDanger')}</b>
+            {' · '}{t('settings.healthCounts', {
+              products: h.counts?.products ?? 0, orders: h.counts?.orders ?? 0,
+              customers: h.counts?.customers ?? 0 })}</span>
+        </div>
+        <div className="table-wrap"><table>
+          <tbody>{(h.checks ?? []).map((c: Row) => (
+            <tr key={c.key}>
+              <td>{t(`health.${c.key}` as TranslationKey)}</td>
+              <td className="right nowrap">
+                {c.key === 'backupAge'
+                  ? (c.count < 0 ? t('health.noBackup')
+                    : t('health.backupAgeDays', { count: c.count }))
+                  : fmtNum(c.count)}</td>
+              <td className="right" style={{ width: 90 }}>
+                <span className={`badge ${c.level === 'ok' ? 'ok'
+                  : c.level === 'warn' ? 'warn' : 'danger'}`}>
+                  <span className="pill-dot" />{t(`health.level.${c.level}` as TranslationKey)}</span></td>
+            </tr>))}
+          </tbody></table></div>
+      </>}
+    </div>
+    <div className="card">
+      <div className="card-head"><span className="avatar" aria-hidden>
+        <Clock size={17} /></span>
+        <div className="grow"><h3>{t('settings.activity')}</h3>
+          <p className="muted small">{t('settings.activitySub')}</p></div>
+        <button className="btn sm outline" onClick={() => audit.reload()}>
+          {t('settings.healthRecheck')}</button></div>
+      {rows.length === 0
+        ? <Empty msg={t('settings.activityNone')} />
+        : <div className="table-wrap scroll-table"><table>
+            <thead><tr><th>{t('common.date')}</th><th>{t('settings.activityUser')}</th>
+              <th>{t('settings.activityAction')}</th></tr></thead>
+            <tbody>{rows.map((r) => (
+              <tr key={r.id}>
+                <td className="nowrap muted small">
+                  {formatDateTimeLang(lang, v(r, 'createdAt', 'created_at'))}</td>
+                <td>{r.username ?? '—'}</td>
+                <td className="cell-truncate" title={String(r.action ?? '')}>
+                  {String(r.action ?? '')}
+                  {r.entity ? <span className="muted small"> · {String(r.entity)}</span> : null}
+                </td>
+              </tr>))}
+            </tbody></table></div>}
+    </div>
+  </>);
+}
+
 export function Settings() {
   const { t, lang, setLang } = useI18n();
   const { status, refreshStatus, can, demo, readOnly, setLogoDataUrl } = useApp();
@@ -466,14 +528,32 @@ export function Settings() {
   };
 
   const saveSettings = () => run(async () => {
-    const { logoDataUrl: _logo, logo: _oldLogo, ...rest } = f;
+    const { logoDataUrl: _logo, logo: _oldLogo, logoInfo: _logoInfo,
+      business: _business, monthlyTargetTaka, ...rest } = f;
     const data: Row = { ...rest, language: lang };
+    if (monthlyTargetTaka !== undefined) {
+      const taka = parseNum(String(monthlyTargetTaka));
+      data.monthlySalesTargetPaisa = taka > 0 ? Math.round(taka * 100) : null;
+    }
     if (data.phone) data.phone = normalizePhone(data.phone);
     for (const k of ['printFontSize', 'printMarginMm'])
       if (data[k] !== undefined && data[k] !== '') data[k] = normalizeDigits(String(data[k]));
     for (const [k, dflt] of [['autoBackupIntervalHours', 24], ['autoBackupKeep', 14]] as const)
       if (data[k] !== undefined) data[k] = Math.max(1, Math.floor(parseNum(data[k])) || dflt);
-    await call('settings.update', { data });
+    try {
+      await call('settings.update', { data });
+    } catch (e: any) {
+      // Older core without the monthly-target allowlist: save the rest
+      // and keep the target on this PC rather than failing everything.
+      if (!/monthlySalesTargetPaisa|not writable/i.test(String(e?.message ?? ''))) throw e;
+      const { monthlySalesTargetPaisa, ...restData } = data;
+      await call('settings.update', { data: restData });
+      try {
+        if (monthlySalesTargetPaisa) localStorage.setItem('merqo.monthlyTargetPaisa', String(monthlySalesTargetPaisa));
+        else localStorage.removeItem('merqo.monthlyTargetPaisa');
+      } catch { /* ignore */ }
+      toast(t('dashboard.goalSavedDevice'));
+    }
     setFormatSettings(data);
     await refreshStatus(); settings.reload();
   }, t('settings.saved'));
@@ -489,12 +569,27 @@ export function Settings() {
           <div className="grow"><h3>{t('settings.language')}</h3>
             <p className="muted small">{t('settings.languageHelp')}</p></div>
           <LanguageSwitcher onChange={changeLanguage} /></div>
+        <div className="divider" />
+        <label className="check" style={{ alignItems: 'flex-start' }}>
+          <input type="checkbox"
+            defaultChecked={typeof localStorage !== 'undefined' &&
+              localStorage.getItem('merqo.motion') !== 'off'}
+            onChange={(e) => {
+              const on = e.target.checked;
+              try { localStorage.setItem('merqo.motion', on ? 'on' : 'off'); } catch { /* ignore */ }
+              document.documentElement.dataset.motion = on ? 'on' : 'off';
+            }} />
+          <span><b>{t('settings.animations')}</b>
+            <span className="muted small" style={{ display: 'block' }}>
+              {t('settings.animationsHint')}</span></span>
+        </label>
       </div>
       <div className="toolbar filter-bar"><div className="tabs" role="tablist" aria-label={t('settings.title')}
         style={{ flexWrap: 'wrap', borderRadius: 18 }}>
         {([['business', 'settings.businessProfile'], ['regional', 'settings.regionalValuation'],
           ['print', 'settings.printCustomisation'], ['lan', 'settings.lan'],
-          ['backup', 'settings.backupRestore'], ['licence', 'settings.licence']] as [string, TranslationKey][])
+          ['backup', 'settings.backupRestore'], ['activity', 'settings.activity'],
+          ['licence', 'settings.licence']] as [string, TranslationKey][])
           .map(([key, labelKey]) => (
             <button key={key} role="tab" aria-selected={tab === key}
               className={tab === key ? 'active' : ''} onClick={() => setTab(key)}>{t(labelKey)}</button>))}
@@ -502,7 +597,7 @@ export function Settings() {
       {settings.loading && <SkeletonRows label={t('settings.title')} />}
       {settings.error && <ErrorBox msg={settings.error} onRetry={settings.reload} />}
       {!settings.loading && !settings.error && (
-        <fieldset disabled={locked && tab !== 'licence'} className="settings-fieldset">
+        <fieldset disabled={locked && tab !== 'licence' && tab !== 'activity'} className="settings-fieldset">
         <div className="grid cols2 equal-row"
           style={tab === 'business' ? undefined : { gridTemplateColumns: 'minmax(0, 880px)' }}>
           {tab === 'business' && (<>
@@ -517,9 +612,33 @@ export function Settings() {
               {textField(t('common.phone'), 'phone')}
               {textField(t('common.email'), 'email')}
               {textField(t('settings.website'), 'website')}
+              <Field label={t('settings.monthlyTarget')} hint={t('settings.monthlyTargetHint')}>
+                <input type="text" inputMode="decimal" className="num"
+                  value={get('monthlyTargetTaka') || (Number(f.monthlySalesTargetPaisa) > 0
+                    ? String(Number(f.monthlySalesTargetPaisa) / 100) : '')}
+                  onChange={(e) => set('monthlyTargetTaka', e.target.value)} /></Field>
             </div>
             <div style={{ marginTop: 12 }}>
               <Field label={t('common.address')}><textarea value={get('address')} onChange={(e) => set('address', e.target.value)} /></Field>
+            </div>
+            <div className="divider" />
+            <h3 className="section-title">{t('settings.salesRules')}</h3>
+            <div className="grid cols2 form-grid">
+              <Field label={t('settings.creditLimitAction')} hint={t('settings.creditLimitActionHint')}>
+                <select value={get('creditLimitAction') || 'warn'}
+                  onChange={(e) => set('creditLimitAction', e.target.value)}>
+                  <option value="warn">{t('settings.creditWarn')}</option>
+                  <option value="block">{t('settings.creditBlock')}</option>
+                </select></Field>
+              <Field label={t('settings.paymentInfoMethod')} hint={t('settings.paymentInfoHint')}>
+                <select value={get('paymentInfoMethod')}
+                  onChange={(e) => set('paymentInfoMethod', e.target.value)}>
+                  <option value="">{t('common.none')}</option>
+                  {['bkash', 'nagad', 'rocket', 'upay', 'bank'].map((m) =>
+                    <option key={m} value={m}>{m}</option>)}
+                </select></Field>
+              {textField(t('settings.paymentInfoNumber'), 'paymentInfoNumber')}
+              {textField(t('settings.paymentInfoName'), 'paymentInfoName')}
             </div>
           </div>
           </>)}
@@ -582,6 +701,8 @@ export function Settings() {
                 <p className="muted small">{t('settings.lanSub')}</p></div></div>
             <div className="banner" style={{ marginBottom: 14 }}><Network size={16} />
               <span>{t('settings.lanBanner')}</span></div>
+            <div className="banner warn" style={{ marginBottom: 14 }}><AlertTriangle size={16} />
+              <span>{t('settings.lanTrusted')}</span></div>
             <div className="kv">
               <span className="kv-k">{t('settings.mode')}</span>
               <span className="kv-v"><span className="badge info"><span className="pill-dot" />{enumLabel(lang, lan.data?.mode ?? status.mode)}</span></span>
@@ -591,6 +712,17 @@ export function Settings() {
               {lan.data?.clients !== undefined && <>
                 <span className="kv-k">{t('settings.connectedClients')}</span>
                 <span className="kv-v num">{lan.data.clients}</span></>}
+              {lanHostLabel(lan.data as LanStatus | null) && lan.data?.mode === 'client' && <>
+                <span className="kv-k">{t('settings.lanHost')}</span>
+                <span className="kv-v" style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+                  {lanHostLabel(lan.data as LanStatus | null)}</span></>}
+              {typeof lan.data?.latencyMs === 'number' && <>
+                <span className="kv-k">{t('settings.lanLatency')}</span>
+                <span className="kv-v num">{t('settings.lanLatencyMs', { ms: Math.round(lan.data.latencyMs) })}</span></>}
+              {lan.data?.lastError && <>
+                <span className="kv-k">{t('settings.lanLastError')}</span>
+                <span className="kv-v" style={{ color: 'var(--danger)', overflowWrap: 'anywhere' }}>
+                  {String(lan.data.lastError)}</span></>}
             </div>
             {lan.error && <div className="banner warn" style={{ margin: '10px 0' }}>
               <AlertTriangle size={16} /><span>{t('settings.lanUnavailable', { error: lan.error })}</span></div>}
@@ -688,6 +820,7 @@ export function Settings() {
               }))}
           </div>
           </>)}
+          {tab === 'activity' && <HealthAudit />}
           {tab === 'licence' && (<>
           <div className="card">
             <div className="card-head"><span className="avatar" aria-hidden><KeyRound size={17} /></span>
@@ -738,21 +871,33 @@ export function Settings() {
 export function About() {
   const { t, lang } = useI18n();
   const { status, demo, logoDataUrl } = useApp();
+  const bizName = demo ? t('demo.business') : nameOf(status.business);
   return (
     <div>
       <PageHead eyebrow={t('about.eyebrow')} title={t('about.title')} sub={t('about.sub')} />
       <div className="grid cols2 equal-row">
       <div className="card card-fill">
-        <div className="brand" style={{ padding: 0 }}>
-          {logoDataUrl
-            ? <div className="brand-mark has-logo about-mark"><img src={logoDataUrl} alt={t('about.logoAlt')} className="brand-logo-img" /></div>
-            : <div className="brand-mark has-mark about-mark"><ZorvianMark /></div>}
-          <div><b style={{ color: 'var(--text)', fontSize: 19 }}>Zorvian Commerce Suite</b>
-            <span style={{ color: 'var(--muted)', textTransform: 'none', letterSpacing: 'normal', fontSize: 13.5 }}>{t('about.tagline')}</span></div>
+        <div className="brand about-brand" style={{ padding: 0 }}>
+          <div>
+            <MerqoLockup size={64} />
+            <span className="about-product-of">A Product Of MERQO Online.</span>
+            <span className="about-product-of">{t('about.tagline')}</span>
+          </div>
+          {logoDataUrl && (
+            <span className="about-biz-logo" title={bizName}>
+              <BusinessLogo logo={logoDataUrl} name={bizName} size={48} />
+            </span>)}
         </div>
         <div className="divider" />
         <div className="kv">
-          <span className="kv-k">{t('about.version')}</span><span className="kv-v">{status.version ?? '—'}</span>
+          <span className="kv-k">{t('about.product')}</span>
+          <span className="kv-v">MERQO e-Commerce Suite</span>
+          <span className="kv-k">{t('about.company')}</span><span className="kv-v">MERQO Online</span>
+          <span className="kv-k">{t('about.owner')}</span><span className="kv-v">Shohan Khan</span>
+          <span className="kv-k">{t('about.support')}</span>
+          <span className="kv-v"><a href="mailto:merqoonline@gmail.com">merqoonline@gmail.com</a></span>
+          <span className="kv-k">{t('about.version')}</span>
+          <span className="kv-v num">{status.version ?? '—'}</span>
           <span className="kv-k">{t('about.mode')}</span>
           <span className="kv-v"><span className="badge info"><span className="pill-dot" />{demo ? t('demo.badge') : enumLabel(lang, status.mode)}</span></span>
           <span className="kv-k">{t('about.licence')}</span>
@@ -762,10 +907,13 @@ export function About() {
             ? <span className="badge ok"><span className="pill-dot" />{status.license?.type
                 ? t('about.activeType', { type: enumLabel(lang, status.license.type) }) : t('common.active')}</span>
             : <span className="badge danger"><span className="pill-dot" />{t('settings.notActivated')}</span>}</span>
-          <span className="kv-k">{t('about.business')}</span><span className="kv-v">{nameOf(status.business)}</span>
-          <span className="kv-k">{t('about.developer')}</span><span className="kv-v">Shohan Khan</span>
-          <span className="kv-k">{t('about.email')}</span>
-          <span className="kv-v"><a href="mailto:helloiamshohan@gmail.com">helloiamshohan@gmail.com</a></span>
+          {status.license?.businessName && !demo && <>
+            <span className="kv-k">{t('settings.licensedTo')}</span>
+            <span className="kv-v">{status.license.businessName}</span></>}
+          {status.license?.expiresAt && <>
+            <span className="kv-k">{t('settings.expires')}</span>
+            <span className="kv-v">{formatDateLang(lang, status.license.expiresAt)}</span></>}
+          <span className="kv-k">{t('about.business')}</span><span className="kv-v">{bizName}</span>
         </div>
       </div>
       <div className="card card-fill">
@@ -774,6 +922,14 @@ export function About() {
             <p className="muted small">{t('about.offlineSub')}</p></div></div>
         <div className="banner ok"><CheckCircle2 size={16} />
           <span>{t('about.offlineBody')}</span></div>
+        <div className="divider" />
+        <h3 className="section-title">{t('about.branding')}</h3>
+        <p className="muted small">{t('about.brandingBody')}</p>
+        <ul className="about-points">
+          <li><span className="pt-ic"><ShieldCheck size={15} /></span>{t('auth.pointOffline')}</li>
+          <li><span className="pt-ic"><Network size={15} /></span>{t('settings.lanTrusted')}</li>
+          <li><span className="pt-ic"><KeyRound size={15} /></span>{t('auth.activationOffline')}</li>
+        </ul>
         <p className="muted small card-fill-foot">
           {t('about.rights', { year: new Date().getFullYear() })}</p>
       </div>

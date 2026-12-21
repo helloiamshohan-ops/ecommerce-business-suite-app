@@ -1,6 +1,6 @@
-# Backup & Restore — Zorvian Commerce Suite
+# Backup & Restore — MERQO e-Commerce Suite
 
-Zorvian is fully offline: **your business data exists only on your PC** (or
+MERQO is fully offline: **your business data exists only on your PC** (or
 the LAN host PC). There is no cloud copy. Backups are not optional — a disk
 failure, theft, ransomware or accidental deletion without a backup means the
 data is gone.
@@ -10,7 +10,10 @@ data is gone.
 A full backup includes the business database and attachments (such as
 product images) needed to restore the business to the moment the backup was
 taken. Backup history (date/time, location, size, verification status) is
-kept in the app.
+kept in the app. New backups are named `merqo-backup-<timestamp>.db`
+(automatic: `merqo-auto-backup-<timestamp>.db`); backups taken before the
+MERQO rebrand (`zorvian-backup-*.db` / `zorvian-auto-backup-*.db`) restore
+exactly the same way, and automatic rotation ages both prefixes together.
 
 ## Taking a backup
 
@@ -22,7 +25,7 @@ kept in the app.
   are actually appearing and the destination drive is connected.
 - **LAN setups:** backups are coordinated through the **host PC** — take and
   schedule them there. Clients should not copy database files themselves.
-- Never copy the live database file by hand while Zorvian is running; use
+- Never copy the live database file by hand while MERQO is running; use
   the in-app backup so the copy is complete and consistent.
 
 ### Recommended routine
@@ -37,7 +40,7 @@ saves you.
 
 ## Verifying backups
 
-Zorvian verifies backup integrity, and restore checks integrity before
+MERQO verifies backup integrity, and restore checks integrity before
 proceeding. Even so, a backup you have never tested is a hope, not a plan:
 periodically confirm the backup files exist at the destination, have
 plausible sizes/dates, and — ideally on a spare PC or after a fresh install
@@ -53,19 +56,19 @@ plausible sizes/dates, and — ideally on a spare PC or after a fresh install
    state first** and label it clearly.
 2. In a LAN setup, do this on the **host PC** and have clients disconnect /
    stop work during the restore.
-3. Choose the backup file; Zorvian verifies its integrity before allowing
+3. Choose the backup file; MERQO verifies its integrity before allowing
    the restore and asks for explicit confirmation. It never silently
    overwrites live data.
 4. After restore, log in and sanity-check: dashboard totals, latest orders,
    stock levels, dues. Then let clients reconnect.
 5. If verification fails, do not force it — try the next older backup and
-   contact support (Shohan Khan, <helloiamshohan@gmail.com>) before
+   contact support (Shohan Khan, <merqoonline@gmail.com>) before
    entering new data.
 
 ## Migrating to a new PC
 
 1. Back up on the old PC (host PC if LAN).
-2. Install Zorvian on the new PC. It has a new Device ID, so it needs its
+2. Install MERQO on the new PC. It has a new Device ID, so it needs its
    **own license** under the same Business Identity — see
    [LICENSE_ACTIVATION.md](LICENSE_ACTIVATION.md).
 3. Restore the backup on the new PC (or new host), verify data, then retire

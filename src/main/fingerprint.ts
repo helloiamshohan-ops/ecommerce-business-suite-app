@@ -1,5 +1,5 @@
 /**
- * Zorvian Commerce Suite — hardware device fingerprinting.
+ * MERQO e-Commerce Suite — hardware device fingerprinting.
  *
  * On Windows the fingerprint is derived from stable hardware identifiers read
  * via CIM (Win32_ComputerSystemProduct UUID, Win32_BaseBoard serial,
@@ -80,6 +80,9 @@ export function sanitiseIdentifier(raw: unknown): string | null {
   return lower;
 }
 
+// NOTE (rebrand): the 'zorvian-component:'/'zorvian-device:' hash salts are
+// internal identifiers baked into every issued license's fingerprint. They
+// MUST NOT change, or existing activations would stop matching their device.
 function hashComponent(name: string, normalisedValue: string): string {
   return createHash('sha256').update(`zorvian-component:${name}:${normalisedValue}`).digest('hex');
 }
@@ -238,17 +241,22 @@ export function formatDeviceId(fingerprint: string): string {
   return hex.replace(/(.{4})(?=.)/g, '$1-');
 }
 
+export const DEVICE_TOKEN_PREFIX = 'MDEV1';
+/** Pre-rebrand device-token prefix: accepted on parse, never issued. */
+export const LEGACY_DEVICE_TOKEN_PREFIX = 'ZDEV1';
+
 /**
  * Full exchange token a customer sends the vendor. Encodes the fingerprint AND
  * component hashes so the issued license can fuzzy-match later:
- *   ZDEV1.<base64url(JSON {f: fingerprint, c: components})>
+ *   MDEV1.<base64url(JSON {f: fingerprint, c: components})>
+ * (Legacy ZDEV1. tokens parse identically.)
  */
 export function encodeDeviceId(device: {
   fingerprint: string;
   components?: Record<string, string>;
 }): string {
   const payload = JSON.stringify({ f: device.fingerprint, c: device.components ?? {} });
-  return `ZDEV1.${Buffer.from(payload, 'utf8').toString('base64url')}`;
+  return `${DEVICE_TOKEN_PREFIX}.${Buffer.from(payload, 'utf8').toString('base64url')}`;
 }
 
 export interface ParsedDeviceId {
@@ -257,17 +265,20 @@ export interface ParsedDeviceId {
 }
 
 /**
- * Parse whatever the customer sent: a ZDEV1 token, a bare 64-hex fingerprint,
+ * Parse whatever the customer sent: an MDEV1 (or legacy ZDEV1) token, a bare
+ * 64-hex fingerprint,
  * or a grouped display ID (rejected if truncated — a 32-char display ID is not
  * enough to bind a license). Returns null when unusable.
  */
 export function parseDeviceId(input: string): ParsedDeviceId | null {
   const cleaned = (input ?? '').trim().replace(/\s+/g, '');
   if (!cleaned) return null;
-  if (cleaned.startsWith('ZDEV1.')) {
+  const tokenPrefix = [DEVICE_TOKEN_PREFIX, LEGACY_DEVICE_TOKEN_PREFIX]
+    .find((prefix) => cleaned.startsWith(`${prefix}.`));
+  if (tokenPrefix) {
     try {
       const parsed = JSON.parse(
-        Buffer.from(cleaned.slice('ZDEV1.'.length), 'base64url').toString('utf8'),
+        Buffer.from(cleaned.slice(tokenPrefix.length + 1), 'base64url').toString('utf8'),
       ) as { f?: unknown; c?: unknown };
       if (typeof parsed.f !== 'string' || !/^[0-9a-f]{64}$/i.test(parsed.f)) return null;
       const components: Record<string, string> = {};

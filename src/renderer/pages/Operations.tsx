@@ -9,6 +9,8 @@ import { useApp } from '../context';
 import { enumLabel, formatDateLang, statusLabel, useI18n } from '../i18n';
 import type { Row } from '../types';
 import { asRows, fmtMoney, nameOf, parseQty, toPaisa, v } from '../utils';
+import { PrintModal } from './Wave2';
+import { PURCHASE_STATUSES } from '../types';
 
 const initials = (name: string) => name.trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '?';
 
@@ -21,21 +23,31 @@ export function Purchases() {
   const locked = demo || readOnly;
   const { run, busy } = useAction();
   const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [receiveFor, setReceiveFor] = useState<Row | null>(null);
+  const [receiveLines, setReceiveLines] = useState<Record<string, string>>({});
+  const [poPrint, setPoPrint] = useState<Row | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [payFor, setPayFor] = useState<Row | null>(null);
   const [payAmount, setPayAmount] = useState('');
   const [payMethod, setPayMethod] = useState('cash');
   const effective = search || globalSearch;
   const { data, error, loading, reload } = useLoad(
-    () => call('purchases.list', { search: effective || undefined, limit: 200 }), [effective]);
+    () => call('purchases.list', { search: effective || undefined, limit: 200,
+      status: statusFilter === 'all' ? undefined : statusFilter }), [effective, statusFilter]);
   const purchases = asRows(data);
-  const totalDue = purchases.reduce((s, p) => s + Math.max(
-    Number(v(p, 'totalPaisa', 'total_paisa') ?? 0) - Number(v(p, 'paidPaisa', 'paid_paisa') ?? 0), 0), 0);
+  const dueOf = (p: Row) => Math.max(Number(v(p, 'duePaisa', 'due_paisa')
+    ?? (Number(v(p, 'receivedTotalPaisa', 'received_total_paisa') ?? 0)
+      - Number(v(p, 'paidPaisa', 'paid_paisa') ?? 0))), 0);
+  const totalDue = purchases.reduce((s, p) => s + dueOf(p), 0);
 
   const [supplierId, setSupplierId] = useState('');
   const [paid, setPaid] = useState('');
   const [method, setMethod] = useState('cash');
   const [note, setNote] = useState('');
+  const [createMode, setCreateMode] = useState<'received' | 'draft' | 'ordered'>('received');
+  const [expectedAt, setExpectedAt] = useState('');
+  const [reference, setReference] = useState('');
   const [lines, setLines] = useState<PLine[]>([{ productId: '', qty: '1', unitCost: '' }]);
   const [formError, setFormError] = useState('');
 
@@ -48,13 +60,18 @@ export function Purchases() {
       return setFormError(t('purchases.addProductQty'));
     setFormError('');
     const ok = await run(async () => {
-      await call('purchases.create', {
-        supplierId,
-        items: lines.filter((l) => l.productId).map((l) => ({
-          productId: l.productId, qty: parseQty(l.qty), unitCostPaisa: toPaisa(l.unitCost),
-        })),
-        paidPaisa: toPaisa(paid), method, note,
-      });
+      const items = lines.filter((l) => l.productId).map((l) => ({
+        productId: l.productId, qty: parseQty(l.qty), unitCostPaisa: toPaisa(l.unitCost),
+      }));
+      if (createMode === 'received') {
+        await call('purchases.create', { supplierId, items,
+          paidPaisa: toPaisa(paid), method, note,
+          expectedAt: expectedAt || undefined, reference: reference || undefined });
+      } else {
+        await call('purchases.createDraft', { supplierId, items, note,
+          status: createMode, expectedAt: expectedAt || undefined,
+          reference: reference || undefined });
+      }
       reload();
     }, t('purchases.recorded'));
     if (ok) { setFormOpen(false); setLines([{ productId: '', qty: '1', unitCost: '' }]); setPaid(''); setNote(''); }
@@ -63,12 +80,24 @@ export function Purchases() {
   return (
     <div>
       <PageHead eyebrow={t('purchases.eyebrow')} title={t('purchases.title')} sub={t('purchases.sub')}>
-        {(can('purchases', 'create') || locked) && (
+        {(can('purchases', 'create') || locked) && <>
+          <button className="btn outline" disabled={locked} title={locked ? t('demo.disabled') : undefined}
+            onClick={() => run(async () => {
+              const res = await call('purchases.reorderDraft', {});
+              reload();
+              if (!res?.count) throw new Error(t('purchases.noLowStock'));
+            }, t('purchases.reorderDone'))}>{t('purchases.reorderLowStock')}</button>
           <button className="btn gold" disabled={locked} title={locked ? t('demo.disabled') : undefined}
-            onClick={() => setFormOpen(true)}><Plus size={16} /> {t('purchases.new')}</button>)}
+            onClick={() => setFormOpen(true)}><Plus size={16} /> {t('purchases.new')}</button></>}
       </PageHead>
       <div className="toolbar filter-bar">
         <SearchInput value={search} onChange={setSearch} placeholder={t('purchases.searchPlaceholder')} />
+        <div className="tabs">
+          {['all', ...PURCHASE_STATUSES].map((st) => (
+            <button key={st} className={statusFilter === st ? 'active' : ''}
+              onClick={() => setStatusFilter(st)}>
+              {st === 'all' ? t('common.all') : statusLabel(lang, st)}</button>))}
+        </div>
         <span className="grow" />
         {!loading && !error && <span className="chip">{t('purchases.shown', { count: purchases.length })}</span>}
         <span className="chip">{t('purchases.supplierDueShown')} <b className="money">{fmtMoney(totalDue)}</b></span>
@@ -95,12 +124,35 @@ export function Purchases() {
                     <span className="avatar" aria-hidden>{initials(String(v(p, 'supplierName', 'supplier_name') ?? '?'))}</span>
                     <span>{v(p, 'supplierName', 'supplier_name') ?? '—'}</span>
                   </div></td>
-                  <td className="right money">{fmtMoney(totalAmt)}</td>
+                  <td className="right money">{fmtMoney(totalAmt)}
+                    {Number(v(p, 'receivedTotalPaisa', 'received_total_paisa') ?? 0) !== totalAmt &&
+                      <div className="muted small">{t('purchases.receivedValue')}: {fmtMoney(v(p, 'receivedTotalPaisa', 'received_total_paisa'))}</div>}</td>
                   <td className="right money muted">{fmtMoney(paidAmt)}</td>
-                  <td className="right">{totalAmt - paidAmt > 0
-                    ? <span className="badge warn"><span className="pill-dot" /><span className="money">{fmtMoney(totalAmt - paidAmt)}</span></span>
+                  <td className="right">{dueOf(p) > 0
+                    ? <span className="badge warn"><span className="pill-dot" /><span className="money">{fmtMoney(dueOf(p))}</span></span>
                     : <span className="badge ok"><span className="pill-dot" />{t('orders.paidInFull')}</span>}</td>
-                  <td className="nowrap right">{(can('purchases', 'create') || locked) && totalAmt - paidAmt > 0 && (
+                  <td className="nowrap right">
+                    {['draft', 'ordered', 'partial'].includes(String(p.status)) && (can('purchases', 'edit') || locked) && (
+                      <button className="btn sm outline" disabled={locked} title={locked ? t('demo.disabled') : undefined}
+                        onClick={() => run(async () => {
+                          const full = await call('purchases.get', { id: p.id });
+                          setReceiveFor(full);
+                          setReceiveLines(Object.fromEntries((full.items ?? []).map((it: Row) =>
+                            [it.id, String(Math.max(0, Number(it.qty) - Number(it.received_qty ?? it.receivedQty ?? 0)))])));
+                        })}><PackageCheck size={14} /> {t('purchases.receive')}</button>)}
+                    {p.status === 'draft' && (can('purchases', 'edit') || locked) && (
+                      <button className="btn sm outline" disabled={locked} title={locked ? t('demo.disabled') : undefined}
+                        onClick={() => run(async () => {
+                          await call('purchases.setStatus', { id: p.id, status: 'ordered' }); reload();
+                        }, t('purchases.markedOrdered'))}>{t('purchases.markOrdered')}</button>)}
+                    {['draft', 'ordered'].includes(String(p.status)) && (can('purchases', 'edit') || locked) && (
+                      <button className="btn sm outline" disabled={locked} title={locked ? t('demo.disabled') : undefined}
+                        onClick={() => run(async () => {
+                          await call('purchases.setStatus', { id: p.id, status: 'cancelled' }); reload();
+                        }, t('purchases.cancelledPo'))}>{t('common.cancel')}</button>)}
+                    <button className="btn sm outline" onClick={() => setPoPrint(p)}>
+                      {t('purchases.printPo')}</button>
+                    {(can('purchases', 'create') || locked) && dueOf(p) > 0 && (
                     <button className="btn sm outline" disabled={locked} title={locked ? t('demo.disabled') : undefined}
                       onClick={() => { setPayFor(p); setPayAmount(''); }}>
                       <HandCoins size={14} /> {t('purchases.paySupplier')}</button>)}</td>
@@ -133,7 +185,19 @@ export function Purchases() {
                 subOf={(r) => String(v(r, 'phone') ?? '')}
                 onChange={(id) => setSupplierId(id)} /></Field>
             <Field label={t('common.note')}><input value={note} onChange={(e) => setNote(e.target.value)} /></Field>
+            <Field label={t('purchases.createMode')}><select value={createMode}
+              onChange={(e) => setCreateMode(e.target.value as typeof createMode)}>
+              <option value="received">{t('purchases.modeReceived')}</option>
+              <option value="ordered">{t('purchases.modeOrdered')}</option>
+              <option value="draft">{t('purchases.modeDraft')}</option>
+            </select></Field>
+            <Field label={t('purchases.expectedAt')}><input type="date" value={expectedAt}
+              onChange={(e) => setExpectedAt(e.target.value)} /></Field>
+            <Field label={t('purchases.reference')}><input value={reference}
+              onChange={(e) => setReference(e.target.value)} /></Field>
           </div>
+          {createMode !== 'received' && <div className="banner" style={{ marginTop: 10 }}>
+            {t('purchases.draftHint')}</div>}
           <h3 className="section-title" style={{ marginTop: 20 }}>{t('orders.items')}</h3>
           {lines.map((l, i) => (
             <div className="row" key={i} style={{ marginBottom: 9, alignItems: 'flex-end' }}>
@@ -158,12 +222,41 @@ export function Purchases() {
           <h3 className="section-title" style={{ marginTop: 20 }}>{t('payments.payment')}</h3>
           <div className="grid cols2 form-grid">
             <Field label={`${t('purchases.paidNow')} ৳`}><input type="text" inputMode="decimal" value={paid}
+              disabled={createMode !== 'received'}
               onChange={(e) => setPaid(e.target.value)} /></Field>
             <Field label={t('orders.paymentMethod')}><select value={method} onChange={(e) => setMethod(e.target.value)}>
               {METHOD_VALUES.map((m) => <option key={m} value={m}>{methodLabel(lang, m)}</option>)}</select></Field>
           </div>
         </Modal>
       )}
+      {receiveFor && (
+        <Modal wide title={t('purchases.receiveTitle')} onClose={() => setReceiveFor(null)}
+          footer={<><button className="btn" onClick={() => setReceiveFor(null)}>{t('common.cancel')}</button>
+            <button className="btn primary" disabled={busy || locked} title={locked ? t('demo.disabled') : undefined}
+              onClick={() => run(async () => {
+                await call('purchases.receive', { id: receiveFor.id,
+                  items: (receiveFor.items ?? []).map((it: Row) => ({
+                    itemId: it.id, qty: parseQty(receiveLines[it.id] ?? '0') }))
+                    .filter((x: Row) => x.qty > 0) });
+                setReceiveFor(null); reload();
+              }, t('purchases.received'))}>{t('purchases.receive')}</button></>}>
+          <div className="table-wrap"><table>
+            <thead><tr><th>{t('products.product')}</th><th className="right">{t('purchases.ordered')}</th>
+              <th className="right">{t('purchases.receivedSoFar')}</th><th className="right">{t('purchases.receiveNow')}</th></tr></thead>
+            <tbody>{(receiveFor.items ?? []).map((it: Row) => (
+              <tr key={it.id}><td>{it.product_name ?? it.productName ?? it.name ?? '—'}</td>
+                <td className="right">{it.qty}</td>
+                <td className="right">{it.received_qty ?? it.receivedQty ?? 0}</td>
+                <td className="right" style={{ width: 110 }}>
+                  <input type="text" inputMode="numeric" value={receiveLines[it.id] ?? ''}
+                    onChange={(e) => setReceiveLines({ ...receiveLines, [it.id]: e.target.value })} /></td></tr>))}
+            </tbody></table></div>
+          <p className="muted small">{t('purchases.receiveHint')}</p>
+        </Modal>
+      )}
+      {poPrint && <PrintModal title={t('purchases.printPo')}
+        params={{ kind: 'a4-purchase-order', purchaseId: poPrint.id }}
+        onClose={() => setPoPrint(null)} />}
       {payFor && (
         <Modal title={t('purchases.payTitle', { no: v(payFor, 'supplierName', 'supplier_name') ?? formatDateLang(lang, v(payFor, 'date', 'createdAt', 'created_at')) })} onClose={() => setPayFor(null)}
           footer={<><button className="btn" onClick={() => setPayFor(null)}>{t('common.cancel')}</button>
@@ -181,8 +274,7 @@ export function Purchases() {
             <span className="kv-k">{t('purchases.alreadyPaid')}</span>
             <span className="kv-v money">{fmtMoney(v(payFor, 'paidPaisa', 'paid_paisa'))}</span>
             <span className="kv-k">{t('purchases.outstandingDue')}</span>
-            <span className="kv-v money kv-total">{fmtMoney(Math.max(Number(v(payFor, 'totalPaisa', 'total_paisa') ?? 0)
-              - Number(v(payFor, 'paidPaisa', 'paid_paisa') ?? 0), 0))}</span>
+            <span className="kv-v money kv-total">{fmtMoney(dueOf(payFor))}</span>
           </div>
           <div className="divider" />
           <div className="grid cols2 form-grid">

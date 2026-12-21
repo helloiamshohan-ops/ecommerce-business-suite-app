@@ -271,7 +271,7 @@ export function CountUp({ value, format }: { value: number; format: (n: number) 
     const from = prev.current; const to = value; const t0 = performance.now(); const dur = 750;
     let raf = 0;
     const tick = (t: number) => {
-      const k = Math.min(1, (t - t0) / dur);
+      const k = Math.max(0, Math.min(1, (t - t0) / dur));
       const eased = 1 - Math.pow(1 - k, 3);
       setShown(from + (to - from) * eased);
       if (k < 1) raf = requestAnimationFrame(tick); else prev.current = to;

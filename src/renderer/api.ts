@@ -27,7 +27,7 @@ export const setToken = (t: string | null) =>
 /** Call a service method per docs/CONTRACT.md. Throws ApiError on {ok:false}. */
 export async function call<T = any>(method: string, params: Record<string, any> = {}): Promise<T> {
   if (!window.api?.invoke) {
-    const err = new ApiError('Desktop bridge unavailable. Please run Zorvian as the installed Windows app.');
+    const err = new ApiError('Desktop bridge unavailable. Please run MERQO as the installed Windows app.');
     err.code = 'BRIDGE_UNAVAILABLE';
     throw err;
   }

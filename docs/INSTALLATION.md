@@ -1,4 +1,4 @@
-# Installation Guide — Zorvian Commerce Suite
+# Installation Guide — MERQO e-Commerce Suite
 
 ## System requirements
 
@@ -17,9 +17,9 @@ From the GitHub Release page:
 
 | File | Who it's for |
 |---|---|
-| `Zorvian Commerce Suite Setup <version>.exe` (NSIS installer) | **Customers** — normal installation with Start-menu/desktop shortcuts |
-| `Zorvian-Portable-<version>.exe` | Customers who prefer no installation (e.g. run from a folder/pen drive) |
-| `Zorvian-License-Generator-<version>.exe` | **Software owner only.** Never give this to customers |
+| `MERQO e-Commerce Suite Setup <version>.exe` (NSIS installer) | **Customers** — normal installation with Start-menu/desktop shortcuts |
+| `MERQO-Portable-<version>.exe` | Customers who prefer no installation (e.g. run from a folder/pen drive) |
+| `MERQO-License-Generator-<version>.exe` | **Software owner only.** Never give this to customers |
 | `SHA256SUMS.txt` | Checksums to verify your download (below) |
 
 > Pre-release builds from CI artifacts are for verification only and must
@@ -38,7 +38,7 @@ checksum is how you confirm the file is exactly what was published:
 
 ## About the Windows SmartScreen warning (please read)
 
-Zorvian is distributed **without a paid code-signing certificate**. Because
+MERQO is distributed **without a paid code-signing certificate**. Because
 of that, Windows SmartScreen will likely show a blue warning —
 *"Windows protected your PC"* — the first time you run the installer or the
 portable EXE. This warning appears for unsigned software in general; it does
@@ -56,11 +56,11 @@ If a future release is signed, this guide will say so explicitly.
 1. Run the Setup EXE (handle SmartScreen as above).
 2. Choose the installation folder (you may change the default).
 3. Finish the wizard; a desktop shortcut is created.
-4. Launch **Zorvian Commerce Suite**.
+4. Launch **MERQO e-Commerce Suite**.
 
 ## Portable version
 
-Copy `Zorvian-Portable-<version>.exe` to any folder and run it. No
+Copy `MERQO-Portable-<version>.exe` to any folder and run it. No
 installation, no admin rights. Note that your business data is still stored
 in the application's data folder on that PC (not inside the EXE), so moving
 the EXE alone does not move your data — use
@@ -98,14 +98,14 @@ the EXE alone does not move your data — use
 
 ## Uninstalling
 
-Use Windows *Settings → Apps → Zorvian Commerce Suite → Uninstall* (NSIS
+Use Windows *Settings → Apps → MERQO e-Commerce Suite → Uninstall* (NSIS
 installs). Uninstalling the program does not automatically delete your
 business database/backups — remove those manually only if you are certain
 you no longer need them, and keep a backup copy first.
 
 ## Getting help
 
-Developer: **Shohan Khan** — <helloiamshohan@gmail.com>. See
+Developer: **Shohan Khan** — <merqoonline@gmail.com>. See
 [TROUBLESHOOTING.md](TROUBLESHOOTING.md) first for common issues.
 
 ## Your business logo
@@ -121,7 +121,7 @@ thermal labels, A4 delivery slips and A4 invoices.
 - Replacing the logo removes the old one; **Remove logo** deletes it from
   this PC. The logo is stored on the host PC, so LAN client PCs and printed
   documents pick it up automatically.
-- The logo does **not** change the Zorvian app icon on your desktop/Start
+- The logo does **not** change the MERQO app icon on your desktop/Start
   menu — that icon is part of the program itself.
 - Database backups do not include the logo file yet: after restoring a
   backup on a new PC, upload the logo again in Settings.

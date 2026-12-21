@@ -1,7 +1,7 @@
-# Troubleshooting — Zorvian Commerce Suite
+# Troubleshooting — MERQO e-Commerce Suite
 
 Common problems and fixes. If your issue isn't here, contact the developer:
-**Shohan Khan** — <helloiamshohan@gmail.com>. Include your Zorvian version
+**Shohan Khan** — <merqoonline@gmail.com>. Include your MERQO version
 (About section), Windows version, what you did, and the exact error message.
 **Never send your License Generator private key or its passphrase to anyone**
 — support will never ask for it.
@@ -9,7 +9,7 @@ Common problems and fixes. If your issue isn't here, contact the developer:
 ## Installation & startup
 
 **Windows shows "Windows protected your PC" (SmartScreen).**
-Expected for unsigned software — Zorvian has no paid code-signing
+Expected for unsigned software — MERQO has no paid code-signing
 certificate. Only proceed if you downloaded from the official GitHub Release
 and the SHA-256 checksum matches `SHA256SUMS.txt`; then *More info → Run
 anyway*. See [INSTALLATION.md](INSTALLATION.md).
@@ -17,7 +17,7 @@ anyway*. See [INSTALLATION.md](INSTALLATION.md).
 **Antivirus flags or quarantines the EXE.**
 Unsigned, newly released executables are sometimes flagged by heuristics.
 Verify the checksum first. If it matches the official release, restore the
-file from quarantine and add an exception for the Zorvian folder. If the
+file from quarantine and add an exception for the MERQO folder. If the
 checksum does **not** match, delete the file and re-download — do not run it.
 
 **App won't start / closes immediately.**
@@ -57,9 +57,9 @@ Contact the owner for renewal. Your data remains intact.
 ## LAN multi-PC
 
 **Client cannot connect to host.**
-Check in order: host PC on and Zorvian host mode started; both PCs on the
+Check in order: host PC on and MERQO host mode started; both PCs on the
 same LAN; host IP/port entered exactly as shown on the host; Windows
-Firewall on the host allows Zorvian on **Private** networks (inbound TCP
+Firewall on the host allows MERQO on **Private** networks (inbound TCP
 rule for the host port if needed). See [LAN_SETUP.md](LAN_SETUP.md).
 
 **It connected before, now it can't.**
@@ -102,7 +102,7 @@ the layout crowds.
 
 **Nothing prints.**
 Check the printer is on, online in Windows, has paper/labels, and prints a
-Windows test page. Then retry from Zorvian's preview with that printer
+Windows test page. Then retry from MERQO's preview with that printer
 explicitly selected.
 
 ## Data, money & reports

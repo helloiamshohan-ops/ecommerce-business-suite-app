@@ -1,5 +1,6 @@
 /**
- * Track G: internal tracking IDs. Every order gets a ZRV-… internal
+ * Internal tracking IDs. Every order gets an MRQ-… internal (legacy
+ * ZRV-… IDs on pre-rebrand orders stay valid and searchable).
  * tracking ID at creation so a courier slip always has a Tracking ID;
  * a courier-issued tracking_id supplements it, never overwrites it.
  */
@@ -81,12 +82,12 @@ function expectedCheckDigit(payload: string): number {
 
 describe('internal tracking ID generation', () => {
   it('format, documented example, check digit, Code39 charset', () => {
-    expect(internalTrackingIdForOrderCode('ORD-00062')).toBe('ZRV-00062-7');
-    expect(internalTrackingIdForOrderCode('ORD-00001')).toBe('ZRV-00001-0');
+    expect(internalTrackingIdForOrderCode('ORD-00062')).toBe('MRQ-00062-9');
+    expect(internalTrackingIdForOrderCode('ORD-00001')).toBe('MRQ-00001-2');
     for (const n of [1, 9, 62, 999, 12345, 100000, 987654]) {
       const code = `ORD-${String(n).padStart(5, '0')}`;
       const id = internalTrackingIdForOrderCode(code);
-      expect(id).toMatch(/^ZRV-\d+-\d$/);
+      expect(id).toMatch(/^MRQ-\d+-\d$/);
       expect(id).toMatch(/^[A-Z0-9-]+$/); // Code 39-safe
       const payload = id.slice(0, -2);
       expect(Number(id.slice(-1))).toBe(expectedCheckDigit(payload));
@@ -106,17 +107,17 @@ describe('internal tracking ID generation', () => {
     expect(new Set(ids).size).toBe(codes.length);
     for (const id of ids) expect(id).toMatch(/^[A-Z0-9-]+$/);
     // Non-standard codes use the hex fallback, disjoint from standard form.
-    expect(internalTrackingIdForOrderCode('INV-00062')).toMatch(/^ZRV-H[0-9A-F]+-\d$/);
+    expect(internalTrackingIdForOrderCode('INV-00062')).toMatch(/^MRQ-H[0-9A-F]+-\d$/);
   });
 });
 
-describe('schema v4 migration backfill', () => {
+describe('schema v4 tracking backfill (+ v5 indexes)', () => {
   it('backfills existing orders + shipments deterministically, unique index enforced', () => {
     const migDir = fs.mkdtempSync(path.join(os.tmpdir(), 'zorvian-track-mig-'));
     try {
       const dbPath = path.join(migDir, 'old.db');
       let db = openDatabase(dbPath);
-      expect(SCHEMA_VERSION).toBe(4);
+      expect(SCHEMA_VERSION).toBe(6);
       // Simulate a v3 database: drop the v4 columns/indexes, seed legacy
       // orders (one with a courier ID, one non-standard code), rewind.
       db.exec('DROP INDEX idx_orders_internal_tracking');
@@ -137,12 +138,13 @@ describe('schema v4 migration backfill', () => {
 
       db = openDatabase(dbPath);
       const version = (db.prepare('PRAGMA user_version').get() as Any).user_version;
-      expect(version).toBe(4);
+      expect(version).toBe(6);
       const rows = db.prepare(
         'SELECT code, tracking_id, internal_tracking_id FROM orders ORDER BY code')
         .all() as Any[];
       const byCode = new Map(rows.map((r) => [r.code, r]));
-      expect(byCode.get('ORD-00062').internal_tracking_id).toBe('ZRV-00062-7');
+      // Backfilled after the rebrand: new MRQ- form.
+      expect(byCode.get('ORD-00062').internal_tracking_id).toBe('MRQ-00062-9');
       expect(byCode.get('ORD-00063').internal_tracking_id)
         .toBe(internalTrackingIdForOrderCode('ORD-00063'));
       expect(byCode.get('ORD-00063').tracking_id).toBe('PTH123456'); // untouched
@@ -156,7 +158,7 @@ describe('schema v4 migration backfill', () => {
       // Unique index really enforces uniqueness.
       expect(() => db.prepare(
         `INSERT INTO orders(id,code,status,date,internal_tracking_id,created_at,updated_at)
-         VALUES('o9','ORD-99999','pending','2026-01-01','ZRV-00062-7','2026-01-01','2026-01-01')`)
+         VALUES('o9','ORD-99999','pending','2026-01-01','MRQ-00062-9','2026-01-01','2026-01-01')`)
         .run()).toThrow(/UNIQUE/i);
       db.close();
     } finally {

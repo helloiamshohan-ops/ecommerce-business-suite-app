@@ -40,10 +40,21 @@ const daysBetween = (a: string, b: string): number =>
 
 /** Returns null when `name` is not an advanced report (caller falls through
  *  to the built-in report switch). */
+/** Day after an ISO date, for index-friendly delivered_at ranges:
+ *  delivered_at >= from AND delivered_at < dayAfter(to) is equivalent to
+ *  date(delivered_at) BETWEEN from AND to, without defeating
+ *  idx_orders_delivered. */
+function dayAfter(date: string): string {
+  const end = new Date(`${date}T00:00:00.000Z`);
+  end.setUTCDate(end.getUTCDate() + 1);
+  return end.toISOString().slice(0, 10);
+}
+
 export function runAdvancedReport(
   ctx: ReportContext, name: string, p: Params, from: string, to: string,
 ): ReportResult | null {
   const f = (p.filters ?? {}) as Params;
+  const dTo = dayAfter(to);
   switch (name) {
     case 'sales-by-courier': {
       const rows = ctx.all(
@@ -57,8 +68,8 @@ export function runAdvancedReport(
          FROM orders o LEFT JOIN couriers cu ON cu.id = o.courier_id
          LEFT JOIN shipments sh ON sh.id = (SELECT id FROM shipments WHERE order_id = o.id ORDER BY created_at DESC LIMIT 1)
          WHERE o.revenue_recognized = 1 AND o.deleted_at IS NULL
-           AND date(o.delivered_at) BETWEEN ? AND ?
-         GROUP BY o.courier_id ORDER BY revenue_paisa DESC`, from, to);
+           AND o.delivered_at >= ? AND o.delivered_at < ?
+         GROUP BY o.courier_id ORDER BY revenue_paisa DESC`, from, dTo);
       return mk(name, ['courier_name', 'orders', 'revenue_paisa', 'cogs_paisa', 'gross_profit_paisa',
         'courier_charge_paisa', 'cod_paisa', 'settled_paisa', 'outstanding_paisa'], rows,
         ['orders', 'revenue_paisa', 'cogs_paisa', 'gross_profit_paisa', 'courier_charge_paisa', 'cod_paisa', 'outstanding_paisa']);
@@ -110,22 +121,29 @@ export function runAdvancedReport(
                 pr.current_stock, pr.reserved_stock,
                 (pr.current_stock - pr.reserved_stock) AS available_stock, pr.min_stock,
                 COALESCE(sold.qty, 0) AS qty_sold_window, sold.last_sold_date,
+                COALESCE(onord.qty, 0) AS on_order_qty,
                 COALESCE(sup.name, '') AS supplier_name
          FROM products pr LEFT JOIN suppliers sup ON sup.id = pr.supplier_id
          LEFT JOIN (
            SELECT oi.product_id, SUM(oi.qty) AS qty, MAX(date(o.delivered_at)) AS last_sold_date
            FROM order_items oi JOIN orders o ON o.id = oi.order_id
-           WHERE o.revenue_recognized = 1 AND date(o.delivered_at) BETWEEN ? AND ?
+           WHERE o.revenue_recognized = 1 AND o.delivered_at >= ? AND o.delivered_at < ?
            GROUP BY oi.product_id) sold ON sold.product_id = pr.id
+         LEFT JOIN (
+           SELECT pi.product_id, SUM(pi.qty - pi.received_qty) AS qty
+           FROM purchase_items pi JOIN purchases pu ON pu.id = pi.purchase_id
+           WHERE pu.status IN ('draft','ordered','partial')
+           GROUP BY pi.product_id) onord ON onord.product_id = pr.id
          WHERE pr.deleted_at IS NULL AND pr.status = 'active'
-         ORDER BY pr.name`, since, end)
+         ORDER BY pr.name`, since, dayAfter(end))
         .map((r): Row => {
           const velocity = Number(r.qty_sold_window) / windowDays;
           const available = Number(r.available_stock);
           // Cover lead-time demand plus the safety (min) stock, net of what
           // is already available to sell.
           const suggested = Math.max(0,
-            Math.ceil(velocity * leadDays) + Number(r.min_stock) - available);
+            Math.ceil(velocity * leadDays) + Number(r.min_stock) - available
+            - Number(r.on_order_qty ?? 0));
           return { ...r,
             daily_velocity: Math.round(velocity * 1000) / 1000,
             days_of_cover: velocity > 0 ? Math.floor(Math.max(available, 0) / velocity) : null,
@@ -136,7 +154,7 @@ export function runAdvancedReport(
           Number(r.available_stock) <= Number(r.min_stock))
         .sort((a, b) => Number(b.suggested_order_qty) - Number(a.suggested_order_qty));
       return mk(name, ['product_name', 'sku', 'supplier_name', 'available_stock', 'min_stock',
-        'qty_sold_window', 'window_days', 'daily_velocity', 'days_of_cover',
+        'on_order_qty', 'qty_sold_window', 'window_days', 'daily_velocity', 'days_of_cover',
         'suggested_order_qty', 'last_sold_date'], rows, ['suggested_order_qty']);
     }
     case 'courier-performance': {
@@ -192,8 +210,8 @@ export function runAdvancedReport(
          LEFT JOIN (SELECT order_id, SUM(value_paisa) AS value_paisa, SUM(refund_paisa) AS refund_paisa
                     FROM returns GROUP BY order_id) ret ON ret.order_id = o.id
          WHERE o.revenue_recognized = 1 AND o.deleted_at IS NULL
-           AND date(o.delivered_at) BETWEEN ? AND ?
-         ORDER BY profit_paisa DESC`, from, to);
+           AND o.delivered_at >= ? AND o.delivered_at < ?
+         ORDER BY profit_paisa DESC`, from, dTo);
       return mk(name, ['order_code', 'date', 'customer_name', 'courier_name', 'revenue_paisa',
         'returns_value_paisa', 'cogs_paisa', 'courier_charge_paisa', 'delivery_charge_paisa',
         'profit_paisa', 'paid_paisa', 'due_paisa'], rows,
@@ -351,14 +369,14 @@ function supplierLedger(
   const entries: LedgerEntry[] = [];
   let seq = 0;
   for (const pu of ctx.all(
-    `SELECT pu.id, pu.date, pu.total_paisa, pu.supplier_id,
+    `SELECT pu.id, pu.date, pu.received_total_paisa AS total_paisa, pu.supplier_id, pu.reference,
             COALESCE(s.name,'—') AS supplier_name, s.phone
      FROM purchases pu LEFT JOIN suppliers s ON s.id = pu.supplier_id
-     ${supplierId ? 'WHERE pu.supplier_id = ?' : ''} ORDER BY pu.date, pu.created_at`,
+     WHERE pu.received_total_paisa > 0 ${supplierId ? 'AND pu.supplier_id = ?' : ''} ORDER BY pu.date, pu.created_at`,
     ...(supplierId ? [supplierId] : []))) {
     entries.push({ partyId: String(pu.supplier_id ?? 'none'),
       partyName: String(pu.supplier_name), phone: pu.phone, date: String(pu.date),
-      type: 'purchase', reference: String(pu.id).slice(0, 8),
+      type: 'purchase', reference: String(pu.reference ?? String(pu.id).slice(0, 8)),
       debit: Number(pu.total_paisa), credit: 0, seq: seq++ });
   }
   for (const pay of ctx.all(

@@ -1,21 +1,22 @@
-# Zorvian Commerce Suite
+# MERQO e-Commerce Suite
 
 **Offline-first e-commerce business management for Windows**, built for
 Bangladesh e-commerce businesses: products and inventory, orders, customers,
 suppliers and purchases, courier shipments and cash-on-delivery (COD)
-reconciliation, advance payments (Cash, Bank, bKash, Nagad, Rocket — recorded
-manually), expenses and income, profit & loss, returns/refunds/exchanges,
+reconciliation, advance payments (Cash, Bank, Card, bKash, Nagad, Rocket, Upay,
+Other MFS — recorded manually), expenses and income, profit & loss, returns/refunds/exchanges,
 thermal shipping labels, A4 courier slips and A4 invoices, multi-PC LAN
 operation, role-based users, backup/restore, and device-based licensing.
 
-- **Developer:** Shohan Khan — <helloiamshohan@gmail.com>
-- **Interface language:** English. **Default currency:** Bangladeshi Taka (BDT / ৳).
-- **Status:** ⚠️ **Pre-release (0.1.0, in development).** No production release
+- **Owner:** Shohan Khan — <merqoonline@gmail.com> · MERQO Online
+- **A Product Of MERQO Online.**
+- **Interface language:** English / বাংলা (user-selectable; input accepted in both). **Default currency:** Bangladeshi Taka (BDT / ৳).
+- **Status:** ⚠️ **Version 1.0.0.** No production release
   has been published yet. Do not sell or deploy builds from CI artifacts;
   production builds are published only through the tagged release process in
   [docs/RELEASE.md](docs/RELEASE.md), after the licensing key ceremony.
 
-## Why Zorvian
+## Why MERQO
 
 - **Fully offline core.** Every business operation — products, orders,
   inventory, accounting, printing, users, license verification, backup —
@@ -33,8 +34,7 @@ operation, role-based users, backup/restore, and device-based licensing.
   write to a shared SQLite file.
 - **Device-based licensing.** Each PC is licensed individually with an
   Ed25519-signed license verified offline. Licenses are issued with the
-  separate **Zorvian License Generator** (owner-only; never shipped to
-  customers).
+  separate **MERQO License Generator** (owner-only).
 
 ## Modules
 
@@ -52,7 +52,7 @@ branding.
 | Layer | Technology |
 |---|---|
 | Desktop shell | Electron (Windows x64, NSIS installer + portable EXE) |
-| UI | React + TypeScript + Vite, light/dark themes |
+| UI | React + TypeScript + Vite, premium light theme, Source Serif 4 / Playfair Display / Hind Siliguri |
 | Data | SQLite via Node's built-in `node:sqlite` — no native modules, no database server to install |
 | Money | Integer paisa end-to-end in storage and computation; taka only at display |
 | Licensing | Ed25519 signatures (Node `crypto`); public key embedded in the app, private key only in the License Generator |
@@ -80,7 +80,7 @@ npm test          # Vitest test suite
 ### Packaging Windows executables
 
 ```bash
-node scripts/make-icon.mjs   # generate build/icon.ico from the Zorvian mark
+node scripts/make-icon.mjs   # generate build/icon.ico from the MERQO Ascending Ribbon mark
 npm run dist:win             # main app: NSIS installer + portable EXE -> release/
 npm run dist:license:win     # License Generator portable EXE -> release-license/
 ```
@@ -93,12 +93,12 @@ checksums so downloads can be verified.
 
 ## Licensing (summary)
 
-1. The customer app shows a **Device ID** (`ZDEV1.…` token) derived from stable hardware
+1. The customer app shows a **Device ID** (`MDEV1.…` token; legacy `ZDEV1.…` accepted) derived from stable hardware
    identifiers (system UUID, motherboard/BIOS serials) with fuzzy matching,
    so reinstalling Windows does not invalidate a license.
 2. The owner enters that Device ID, business name and owner name into the
    **License Generator**, which signs a license with the private Ed25519 key.
-3. The customer pastes the license key (`ZORV1.…`) into the app, which
+3. The customer pastes the license key (`MERQ1.…`; legacy `ZORV1.…` accepted), pasted or uploaded as a plain-text license file into the app, which
    verifies the signature offline against the embedded public key and checks
    the device match.
 
@@ -147,7 +147,10 @@ private-key handling rules: [SECURITY.md](SECURITY.md). Changes:
 
 ## About
 
-Zorvian Commerce Suite — developed by **Shohan Khan**
-(<helloiamshohan@gmail.com>). Proprietary commercial software; all rights
-reserved. The name "Zorvian" is provisional pending formal trademark and
-domain clearance (see [docs/BRANDING.md](docs/BRANDING.md)).
+MERQO e-Commerce Suite — **A Product Of MERQO Online.** Owner:
+**Shohan Khan** (<merqoonline@gmail.com>). Proprietary commercial software;
+all rights reserved. Formal trademark/domain clearance for "MERQO" is
+required before sale (see [docs/BRANDING.md](docs/BRANDING.md)).
+Formerly developed as "Zorvian Commerce Suite" (v0.1–v0.2); existing
+installs, data, licenses (`ZORV1.`) and tracking IDs (`ZRV-`) remain valid
+after upgrading.

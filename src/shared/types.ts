@@ -1,4 +1,4 @@
-// Shared types for Zorvian Commerce Suite. Money is integer paisa everywhere
+// Shared types for MERQO e-Commerce Suite. Money is integer paisa everywhere
 // in DB/services (100 paisa = 1 taka); UI converts for display.
 export type Paisa = number;
 
@@ -51,6 +51,10 @@ export interface SystemStatus {
   business: Business | null;
   version: string;
   needsSetup: boolean;
+  demo?: boolean;
+  readOnly?: boolean;
+  deviceDisplayId?: string;
+  developmentKeyWarning?: boolean;
 }
 
 export interface DashboardSummary {
@@ -72,3 +76,65 @@ export interface ReportResult {
   name: string; columns: string[]; rows: Record<string, unknown>[];
   totals: Record<string, number>;
 }
+
+
+/** lan.status contract (see service.lanStatus). */
+export interface LanStatus {
+  mode: 'standalone' | 'host' | 'client';
+  hostUrl: string | null;
+  /** Same as hostUrl (renderer convenience). */
+  host: string | null;
+  hostPort: number | null;
+  hosting: boolean;
+  connected: boolean;
+  /** Last measured round-trip (client mode); null when disconnected. */
+  latencyMs: number | null;
+  lastError: string | null;
+  lastCheckedAt: string | null;
+  transport: 'http-plaintext';
+  /** Always true: UI must show the trusted-network warning in LAN mode. */
+  trustedNetworkWarning: boolean;
+  warning: string;
+  demo: boolean;
+  readOnly: boolean;
+}
+
+/** Business-logo metadata (settings.get logoInfo / uploadLogo result). */
+export interface LogoInfo {
+  kind: 'png' | 'jpeg' | 'webp';
+  width: number;
+  height: number;
+  aspectRatio: number;
+  hasAlpha: boolean;
+  sizeBytes: number;
+}
+
+/** license.parseFile result. */
+export interface ParsedLicenseFileResult {
+  licenseKey: string;
+  prefix: string;
+  legacy: boolean;
+  valid: boolean;
+  reason: string | null;
+  license: {
+    businessName: string; ownerName: string;
+    type: 'lifetime' | 'term'; expiresAt: string | null;
+  } | null;
+}
+
+export const ORDER_CHANNELS = [
+  'facebook', 'whatsapp', 'instagram', 'phone', 'website', 'shop', 'pos', 'other',
+] as const;
+export type OrderChannel = (typeof ORDER_CHANNELS)[number];
+export const SALE_TYPES = ['ecommerce', 'pos'] as const;
+export type SaleType = (typeof SALE_TYPES)[number];
+export const PURCHASE_STATUSES = [
+  'draft', 'ordered', 'partial', 'received', 'cancelled',
+] as const;
+export type PurchaseStatus = (typeof PURCHASE_STATUSES)[number];
+export const RISK_FLAGS = ['none', 'watch', 'blacklisted'] as const;
+export type RiskFlag = (typeof RISK_FLAGS)[number];
+export const TEMPLATE_KINDS = [
+  'order_confirm', 'dispatched', 'delivered', 'due_reminder', 'custom',
+] as const;
+export type TemplateKind = (typeof TEMPLATE_KINDS)[number];

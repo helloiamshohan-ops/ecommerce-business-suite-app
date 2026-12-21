@@ -20,13 +20,18 @@ const PAYLOAD: LicensePayload = {
 const PNG_1PX = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=',
   'base64');
+// JPEG with a real SOF0 segment declaring 320x160.
 const JPEG_MIN = Buffer.concat([
   Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]), Buffer.from('JFIF\0', 'ascii'),
-  Buffer.alloc(32), Buffer.from([0xff, 0xd9]),
+  Buffer.alloc(9),
+  Buffer.from([0xff, 0xc0, 0x00, 0x11, 0x08, 0x00, 0xa0, 0x01, 0x40, 0x03]),
+  Buffer.alloc(9), Buffer.from([0xff, 0xd9]),
 ]);
+// WebP VP8X declaring 200x100 with the alpha flag set.
 const WEBP_MIN = Buffer.concat([
-  Buffer.from('RIFF', 'ascii'), Buffer.from([0x10, 0, 0, 0]),
-  Buffer.from('WEBPVP8 ', 'ascii'), Buffer.alloc(16),
+  Buffer.from('RIFF', 'ascii'), Buffer.from([0x16, 0, 0, 0]),
+  Buffer.from('WEBPVP8X', 'ascii'), Buffer.from([0x0a, 0, 0, 0]),
+  Buffer.from([0x10, 0, 0, 0, 199, 0, 0, 99, 0, 0]),
 ]);
 const dataUrl = (mime: string, buf: Buffer): string =>
   `data:${mime};base64,${buf.toString('base64')}`;
@@ -125,10 +130,12 @@ describe('logo upload / settings.get / replace / remove', () => {
 
   it('remove deletes file + setting and is idempotent', async () => {
     await call('settings.uploadLogo', { dataUrl: PNG_URL });
-    expect(await call('settings.removeLogo')).toEqual({ logoDataUrl: null });
+    expect(await call('settings.removeLogo'))
+      .toEqual({ logoDataUrl: null, logoInfo: null });
     expect(fs.existsSync(brandingFile('logo.png'))).toBe(false);
     expect((await call('settings.get')).logoDataUrl).toBeNull();
-    expect(await call('settings.removeLogo')).toEqual({ logoDataUrl: null });
+    expect(await call('settings.removeLogo'))
+      .toEqual({ logoDataUrl: null, logoInfo: null });
   });
 
   it('surfaces a validated legacy data-URL logo, ignores legacy paths/URLs, remove clears it', async () => {

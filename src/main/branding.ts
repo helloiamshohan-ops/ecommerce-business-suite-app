@@ -1,5 +1,5 @@
 // Business-logo storage (Track D). The customer's own logo — distinct from
-// the fixed Zorvian app icon (build/icon.ico, embedded at packaging time).
+// the fixed MERQO app icon (build/icon.ico, embedded at packaging time).
 //
 // Flow: renderer (Settings UI) sends a data URL via settings.uploadLogo;
 // this module validates it, writes the bytes to <dataDir>/branding/logo.<ext>
@@ -39,11 +39,140 @@ export function detectLogoKind(buf: Buffer): LogoKind | null {
   return null;
 }
 
+export interface LogoImageInfo {
+  kind: LogoKind;
+  width: number;
+  height: number;
+  /** width / height, rounded to 4dp (e.g. 2.5 for a wide wordmark). */
+  aspectRatio: number;
+  /** True when the file carries an alpha channel (transparent PNG/WebP). */
+  hasAlpha: boolean;
+  sizeBytes: number;
+}
+
+/** Sanity caps: a logo never needs to be huge; absurd declared dimensions
+ *  are a decompression-bomb / corrupt-header signal. */
+export const LOGO_MAX_DIMENSION = 10000;
+export const LOGO_MAX_PIXELS = 40_000_000;
+
+function pngInfo(buf: Buffer): { width: number; height: number; hasAlpha: boolean } | null {
+  // IHDR is always the first chunk: length(4) 'IHDR' width(4) height(4)
+  // bitDepth(1) colorType(1) ... Color types 4 (grey+alpha) and 6 (RGBA)
+  // carry alpha; a tRNS chunk adds transparency to palette/grey/RGB.
+  if (buf.length < 33 || buf.toString('ascii', 12, 16) !== 'IHDR') return null;
+  const width = buf.readUInt32BE(16);
+  const height = buf.readUInt32BE(20);
+  const colorType = buf[25];
+  let hasAlpha = colorType === 4 || colorType === 6;
+  if (!hasAlpha) {
+    let off = 8;
+    while (off + 12 <= buf.length) {
+      const len = buf.readUInt32BE(off);
+      const type = buf.toString('ascii', off + 4, off + 8);
+      if (type === 'tRNS') { hasAlpha = true; break; }
+      if (type === 'IDAT' || type === 'IEND' || len > buf.length) break;
+      off += 12 + len;
+    }
+  }
+  return { width, height, hasAlpha };
+}
+
+function jpegInfo(buf: Buffer): { width: number; height: number; hasAlpha: boolean } | null {
+  // Walk marker segments to a Start-Of-Frame (SOF0/1/2/3/5/6/7/9/10/11/
+  // 13/14/15 — all except DHT C4, JPG C8, DAC CC): precision(1)
+  // height(2) width(2). JPEG has no alpha channel.
+  let off = 2; // skip SOI
+  while (off + 4 <= buf.length) {
+    if (buf[off] !== 0xff) return null;
+    let marker = buf[off + 1];
+    while (marker === 0xff && off + 2 < buf.length) { off++; marker = buf[off + 1]; }
+    if (marker === 0xd9 || marker === 0xda) return null; // EOI / SOS before SOF
+    const len = buf.readUInt16BE(off + 2);
+    if (len < 2 || off + 2 + len > buf.length) return null;
+    const isSof = marker >= 0xc0 && marker <= 0xcf &&
+      marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
+    if (isSof) {
+      if (len < 7) return null;
+      return {
+        height: buf.readUInt16BE(off + 5),
+        width: buf.readUInt16BE(off + 7),
+        hasAlpha: false,
+      };
+    }
+    off += 2 + len;
+  }
+  return null;
+}
+
+function webpInfo(buf: Buffer): { width: number; height: number; hasAlpha: boolean } | null {
+  if (buf.length < 21) return null;
+  const chunk = buf.toString('ascii', 12, 16);
+  if (chunk === 'VP8X') {
+    // flags(1: alpha = 0x10) reserved(3) width-1(3 LE) height-1(3 LE)
+    if (buf.length < 30) return null;
+    const u24le = (o: number): number => buf[o] | (buf[o + 1] << 8) | (buf[o + 2] << 16);
+    return {
+      width: u24le(24) + 1, height: u24le(27) + 1,
+      hasAlpha: (buf[20] & 0x10) !== 0,
+    };
+  }
+  if (chunk === 'VP8L') {
+    // signature(1)=0x2f, then 14-bit width-1, 14-bit height-1,
+    // alpha_used(1 bit), version(3 bits), packed little-endian.
+    if (buf.length < 25 || buf[20] !== 0x2f) return null;
+    const bits = buf.readUInt32LE(21);
+    return {
+      width: (bits & 0x3fff) + 1,
+      height: ((bits >> 14) & 0x3fff) + 1,
+      hasAlpha: ((bits >> 28) & 1) === 1,
+    };
+  }
+  if (chunk === 'VP8 ') {
+    // Lossy: frame tag(3) start code 9d 01 2a(3) scale+width(2) scale+height(2)
+    if (buf.length < 30 || buf[23] !== 0x9d || buf[24] !== 0x01 || buf[25] !== 0x2a) {
+      return null;
+    }
+    return {
+      width: buf.readUInt16LE(26) & 0x3fff,
+      height: buf.readUInt16LE(28) & 0x3fff,
+      hasAlpha: false, // alpha would be a separate ALPH chunk in VP8X
+    };
+  }
+  return null;
+}
+
+/**
+ * Dimensions / aspect / alpha parsed from the image HEADER (no decode).
+ * Returns null when the header is missing/truncated or declares absurd
+ * dimensions — such a file is not a usable logo even if its magic bytes
+ * looked right.
+ */
+export function logoImageInfo(buf: Buffer, kind?: LogoKind): LogoImageInfo | null {
+  const detected = kind ?? detectLogoKind(buf);
+  if (!detected) return null;
+  const info = detected === 'png' ? pngInfo(buf)
+    : detected === 'jpeg' ? jpegInfo(buf) : webpInfo(buf);
+  if (!info) return null;
+  const { width, height } = info;
+  if (!Number.isInteger(width) || !Number.isInteger(height) ||
+      width < 1 || height < 1 ||
+      width > LOGO_MAX_DIMENSION || height > LOGO_MAX_DIMENSION ||
+      width * height > LOGO_MAX_PIXELS) return null;
+  return {
+    kind: detected, width, height,
+    aspectRatio: Math.round((width / height) * 10000) / 10000,
+    hasAlpha: info.hasAlpha,
+    sizeBytes: buf.length,
+  };
+}
+
 /**
  * Parse + validate an uploaded data URL. Throws ApiError with a user-facing
  * message on any problem; returns the decoded bytes and sniffed kind.
  */
-export function parseLogoDataUrl(dataUrl: unknown): { buf: Buffer; kind: LogoKind } {
+export function parseLogoDataUrl(dataUrl: unknown): {
+  buf: Buffer; kind: LogoKind; info: LogoImageInfo;
+} {
   if (typeof dataUrl !== 'string' || !dataUrl) {
     throw new ApiError('dataUrl is required');
   }
@@ -66,7 +195,13 @@ export function parseLogoDataUrl(dataUrl: unknown): { buf: Buffer; kind: LogoKin
   if (kind !== declared) {
     throw new ApiError('Logo image content does not match its declared type.');
   }
-  return { buf, kind };
+  const info = logoImageInfo(buf, kind);
+  if (!info) {
+    throw new ApiError(
+      'Logo image header is unreadable or its dimensions are invalid. ' +
+      'Please upload a valid PNG, JPG or WebP file.');
+  }
+  return { buf, kind, info };
 }
 
 /**
@@ -121,7 +256,9 @@ function deleteLogoFiles(deps: BrandingDeps, exceptExt?: string): void {
 /** Current logo as a data URL (uploaded file first, validated legacy second),
  *  or null. Re-validates magic bytes + size on every read so a tampered or
  *  oversized file on disk is never served to the renderer/print. */
-export function readLogoDataUrl(deps: BrandingDeps): string | null {
+function readStoredLogo(deps: BrandingDeps): {
+  dataUrl: string; info: LogoImageInfo;
+} | null {
   const file = resolveStoredLogoPath(deps, deps.getSetting(LOGO_SETTING_KEY));
   if (file) {
     try {
@@ -129,18 +266,43 @@ export function readLogoDataUrl(deps: BrandingDeps): string | null {
       if (stat.isFile() && stat.size > 0 && stat.size <= LOGO_MAX_BYTES) {
         const buf = fs.readFileSync(file);
         const kind = detectLogoKind(buf);
-        if (kind && KIND_INFO[kind].ext === path.extname(file).slice(1)) {
-          return `data:${KIND_INFO[kind].mime};base64,${buf.toString('base64')}`;
+        const info = kind ? logoImageInfo(buf, kind) : null;
+        if (kind && info && KIND_INFO[kind].ext === path.extname(file).slice(1)) {
+          return {
+            dataUrl: `data:${KIND_INFO[kind].mime};base64,${buf.toString('base64')}`,
+            info,
+          };
         }
       }
     } catch { /* missing/unreadable file -> fall through to legacy/null */ }
   }
-  return deps.getLegacyLogo ? validateLogoDataUrl(deps.getLegacyLogo()) : null;
+  if (deps.getLegacyLogo) {
+    try {
+      const { buf, kind, info } = parseLogoDataUrl(deps.getLegacyLogo());
+      return {
+        dataUrl: `data:${KIND_INFO[kind].mime};base64,${buf.toString('base64')}`,
+        info,
+      };
+    } catch { return null; }
+  }
+  return null;
+}
+
+export function readLogoDataUrl(deps: BrandingDeps): string | null {
+  return readStoredLogo(deps)?.dataUrl ?? null;
+}
+
+/** Dimensions/aspect/alpha of the current logo (null when unset/invalid),
+ *  for the Settings preview. Same validation as readLogoDataUrl. */
+export function readLogoInfo(deps: BrandingDeps): LogoImageInfo | null {
+  return readStoredLogo(deps)?.info ?? null;
 }
 
 /** settings.uploadLogo handler body. Replaces any previous logo file. */
-export function uploadLogo(deps: BrandingDeps, dataUrl: unknown): { logoDataUrl: string } {
-  const { buf, kind } = parseLogoDataUrl(dataUrl);
+export function uploadLogo(deps: BrandingDeps, dataUrl: unknown): {
+  logoDataUrl: string; logoInfo: LogoImageInfo;
+} {
+  const { buf, kind, info } = parseLogoDataUrl(dataUrl);
   const { ext, mime } = KIND_INFO[kind];
   const dir = brandingDir(deps);
   fs.mkdirSync(dir, { recursive: true });
@@ -156,13 +318,18 @@ export function uploadLogo(deps: BrandingDeps, dataUrl: unknown): { logoDataUrl:
   }
   deleteLogoFiles(deps, ext); // replace: old-format file must not linger
   deps.setSetting(LOGO_SETTING_KEY, `branding/logo.${ext}`);
-  return { logoDataUrl: `data:${mime};base64,${buf.toString('base64')}` };
+  return {
+    logoDataUrl: `data:${mime};base64,${buf.toString('base64')}`,
+    logoInfo: info,
+  };
 }
 
 /** settings.removeLogo handler body. Idempotent. */
-export function removeLogo(deps: BrandingDeps): { logoDataUrl: null } {
+export function removeLogo(deps: BrandingDeps): {
+  logoDataUrl: null; logoInfo: null;
+} {
   deleteLogoFiles(deps);
   deps.deleteSetting(LOGO_SETTING_KEY);
   deps.clearLegacyLogo?.();
-  return { logoDataUrl: null };
+  return { logoDataUrl: null, logoInfo: null };
 }

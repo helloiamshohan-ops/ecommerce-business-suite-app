@@ -137,3 +137,27 @@
 .orders-actions .btn.sm { height: 32px; min-height: 32px; display: inline-flex; align-items: center; }
 .orders-table .menu { max-width: min(300px, calc(100vw - 24px)); }
 .crud-table td.nowrap .btn.sm { height: 32px; min-height: 32px; }
+
+/* Wave-2: orders table fits a 1280px window without hiding money
+   columns behind the sticky actions cell. */
+@media (max-width: 1420px) {
+  .orders-table .col-order { width: 112px; }
+  .orders-table .col-customer { width: 184px; }
+  .orders-table .col-status { width: 128px; }
+  .orders-table .col-courier { width: 128px; }
+  .orders-table .col-money { width: 92px; }
+  .orders-table .col-remaining { width: 100px; }
+  .orders-table .col-actions { width: 236px; }
+}
+@media (max-width: 1320px) {
+  .orders-table .col-check { width: 34px; }
+  .orders-table .col-order { width: 104px; }
+  .orders-table .col-customer { width: 150px; }
+  .orders-table .col-status { width: 118px; }
+  .orders-table .col-courier { width: 104px; }
+  .orders-table .col-money { width: 84px; }
+  .orders-table .col-remaining { width: 92px; }
+  .orders-table .col-actions { width: 216px; }
+  .table-wrap table.orders-table { min-width: 940px; }
+  .orders-table .avatar { display: none; }
+}

@@ -1,7 +1,10 @@
 /**
- * Zorvian Commerce Suite — offline device licensing (Electron-free, Node crypto only).
+ * MERQO e-Commerce Suite — offline device licensing (Electron-free, Node crypto only).
  *
- * License format:  ZORV1.<base64url(canonical-JSON payload)>.<base64url(Ed25519 signature)>
+ * License format:  MERQ1.<base64url(canonical-JSON payload)>.<base64url(Ed25519 signature)>
+ * Legacy ZORV1. keys (pre-rebrand) verify identically: same payload,
+ * same Ed25519 signature, same embedded public key — only the prefix
+ * differs, and it is not part of the signed bytes.
  * The signature is Ed25519 over the canonical JSON bytes of the payload.
  * The main application embeds ONLY the public verification key. The private
  * signing key lives exclusively with the owner inside the License Generator,
@@ -22,7 +25,10 @@ import {
   verify as cryptoVerify,
 } from 'crypto';
 
-export const LICENSE_PREFIX = 'ZORV1';
+export const LICENSE_PREFIX = 'MERQ1';
+/** Pre-rebrand prefix: accepted on parse/verify, never issued any more. */
+export const LEGACY_LICENSE_PREFIX = 'ZORV1';
+export const ACCEPTED_LICENSE_PREFIXES = [LICENSE_PREFIX, LEGACY_LICENSE_PREFIX] as const;
 export const LICENSE_VERSION = 1;
 
 export type LicenseType = 'lifetime' | 'term';
@@ -187,7 +193,7 @@ export function decryptPrivateKey(
   const env: EncryptedPrivateKey =
     typeof encrypted === 'string' ? (JSON.parse(encrypted) as EncryptedPrivateKey) : encrypted;
   if (!env || env.format !== 'zorvian-encrypted-private-key' || env.v !== 1) {
-    throw new Error('Not a Zorvian encrypted private key file');
+    throw new Error('Not a MERQO encrypted private key file');
   }
   if (env.kdf !== 'scrypt' || env.cipher !== 'aes-256-gcm') {
     throw new Error('Unsupported encrypted key parameters');
@@ -261,11 +267,15 @@ export function generateLicense(input: GenerateLicenseInput, privateKeyPem: stri
   return `${LICENSE_PREFIX}.${b64urlEncode(payloadBytes)}.${b64urlEncode(signature)}`;
 }
 
-export function parseLicense(key: string): { payload: LicensePayload; signature: Buffer } {
+export function parseLicense(key: string): {
+  payload: LicensePayload; signature: Buffer; prefix: string;
+} {
   const cleaned = (key ?? '').trim().replace(/\s+/g, '');
   const parts = cleaned.split('.');
-  if (parts.length !== 3 || parts[0] !== LICENSE_PREFIX) {
-    throw new Error('License key format is not recognised (expected ZORV1.<payload>.<signature>)');
+  if (parts.length !== 3 ||
+      !(ACCEPTED_LICENSE_PREFIXES as readonly string[]).includes(parts[0])) {
+    throw new Error(
+      'License key format is not recognised (expected MERQ1.<payload>.<signature>; legacy ZORV1. keys are also accepted)');
   }
   let payload: LicensePayload;
   try {
@@ -275,7 +285,7 @@ export function parseLicense(key: string): { payload: LicensePayload; signature:
   }
   const signature = b64urlDecode(parts[2]);
   if (signature.length !== 64) throw new Error('License signature has an invalid length');
-  return { payload, signature };
+  return { payload, signature, prefix: parts[0] };
 }
 
 // SECURITY (M8): fuzzy matching must not be satisfiable by duplicates, a
@@ -450,4 +460,89 @@ export function verifyLicense(
   }
 
   return { valid: true, payload };
+}
+
+
+// ---------------------------------------------------------------------------
+// License FILE parsing (activation by file: .lic / .txt / .json)
+// ---------------------------------------------------------------------------
+/** Matches a complete MERQ1./ZORV1. key (payload + 64-byte Ed25519
+ *  signature, base64url). Anchored on the prefix so labels/prose around
+ *  the key in a file do not matter. */
+const LICENSE_KEY_RE =
+  /(MERQ1|ZORV1)\.([A-Za-z0-9_-]{16,})\.([A-Za-z0-9_-]{80,90})/;
+
+function findKeyInString(value: string): string | null {
+  const direct = LICENSE_KEY_RE.exec(value);
+  if (direct) return direct[0];
+  // Key wrapped across lines / padded with spaces (email, printed sheet):
+  // retry with all whitespace removed.
+  const squashed = LICENSE_KEY_RE.exec(value.replace(/\s+/g, ''));
+  return squashed ? squashed[0] : null;
+}
+
+function findKeyInJson(value: unknown, depth: number): string | null {
+  if (depth > 6 || value === null || value === undefined) return null;
+  if (typeof value === 'string') return findKeyInString(value);
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const found = findKeyInJson(item, depth + 1);
+      if (found) return found;
+    }
+    return null;
+  }
+  if (typeof value === 'object') {
+    const obj = value as Record<string, unknown>;
+    // Prefer explicitly-named fields, then scan every value.
+    for (const name of ['licenseKey', 'license_key', 'license', 'key', 'activationKey']) {
+      if (typeof obj[name] === 'string') {
+        const found = findKeyInString(obj[name] as string);
+        if (found) return found;
+      }
+    }
+    for (const item of Object.values(obj)) {
+      const found = findKeyInJson(item, depth + 1);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
+/**
+ * Extract a license key from license-file CONTENT (the renderer reads the
+ * file; core never touches the filesystem here). Accepts:
+ *  - plain text / .lic containing just the key, optionally with a BOM,
+ *    surrounding whitespace/newlines, or labels ("License Key: MERQ1.…",
+ *    "Business: …" header lines, etc.);
+ *  - a key wrapped across lines;
+ *  - JSON ({licenseKey: "MERQ1.…"} or any nested string containing a key).
+ * Returns the normalised key, or null when no MERQ1./ZORV1. key is present.
+ * This only EXTRACTS; signature/device verification stays in verifyLicense.
+ */
+export function extractLicenseKey(content: unknown): string | null {
+  if (typeof content !== 'string' || !content) return null;
+  const text = content.replace(/^\uFEFF/, '').trim();
+  if (!text) return null;
+  if (text.startsWith('{') || text.startsWith('[')) {
+    try {
+      const found = findKeyInJson(JSON.parse(text) as unknown, 0);
+      if (found) return found;
+    } catch { /* not valid JSON: fall through to plain-text scan */ }
+  }
+  return findKeyInString(text);
+}
+
+export interface ParsedLicenseFile {
+  licenseKey: string;
+  prefix: string;
+  /** True for pre-rebrand ZORV1. keys (still fully valid). */
+  legacy: boolean;
+}
+
+/** extractLicenseKey + prefix metadata, for the activation UI. */
+export function parseLicenseFileContent(content: unknown): ParsedLicenseFile | null {
+  const licenseKey = extractLicenseKey(content);
+  if (!licenseKey) return null;
+  const prefix = licenseKey.slice(0, licenseKey.indexOf('.'));
+  return { licenseKey, prefix, legacy: prefix === LEGACY_LICENSE_PREFIX };
 }

@@ -1,6 +1,14 @@
 // LAN host: embedded HTTP server exposing the service layer over POST /rpc.
 // Clients never touch the SQLite file; the host serialises all writes.
 // Auth = the same session token as IPC (params._token), enforced in dispatch.
+//
+// TRANSPORT WARNING: this is plaintext HTTP on the local network (no TLS —
+// an offline LAN app has no CA to issue certificates from, and a
+// self-signed cert would train users to click through warnings). Session
+// tokens and business data are visible to anyone who can sniff the LAN.
+// Run it ONLY on a trusted private network (shop router, WPA2/WPA3,
+// no port-forwarding, no guest Wi-Fi). lan.status surfaces this warning
+// to the UI (trustedNetworkWarning) and docs/LAN_SETUP.md repeats it.
 import * as http from 'node:http';
 import { ApiError } from './helpers';
 
@@ -9,7 +17,10 @@ export type RpcHandler = (method: string, params: Record<string, unknown>, remot
 export class LanHost {
   port: number | null = null;
   private server: http.Server | null = null;
-  constructor(private handler: RpcHandler) {}
+  constructor(
+    private handler: RpcHandler,
+    private version = '1.0.0',
+  ) {}
 
   start(port: number): Promise<number> {
     return new Promise((resolve, reject) => {
@@ -39,7 +50,12 @@ export class LanHost {
     };
     try {
       if (req.method === 'GET' && req.url === '/health') {
-        send(200, { app: 'zorvian', ok: true, version: '0.1.0' });
+        // `app` is an internal protocol identifier, NOT user-visible:
+        // it stays 'zorvian' so pre-rebrand clients can still join a
+        // MERQO host (mixed-version LAN during upgrade). MERQO clients
+        // accept 'zorvian' or 'merqo'; `name` carries the brand.
+        send(200, { app: 'zorvian', name: 'MERQO e-Commerce Suite',
+          ok: true, version: this.version, transport: 'http-plaintext' });
         return;
       }
       if (req.method !== 'POST' || req.url !== '/rpc') { send(404, { ok: false, error: 'Not found' }); return; }
@@ -63,6 +79,7 @@ export class LanHost {
         send(400, { ok: false, error: 'method is required' }); return;
       }
       if (body.method.startsWith('lan.') || body.method === 'system.activate' ||
+          body.method === 'license.parseFile' ||
           body.method === 'system.setupBusiness' || body.method === 'backup.restore' ||
           body.method === 'backup.create') {
         send(403, { ok: false, error: 'This method is only available on the host PC itself.' }); return;

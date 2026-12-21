@@ -1,31 +1,36 @@
-# License Activation — Zorvian Commerce Suite
+# License Activation — MERQO e-Commerce Suite
 
-Zorvian uses **device-based licensing that works fully offline**. There is no
+MERQO uses **device-based licensing that works fully offline**. There is no
 activation server and no internet check. Each PC gets its own license key,
 cryptographically signed by the software owner and verified inside the app.
 
 ## How it works, in one paragraph
 
-The app computes a **Device ID** — shown as a `ZDEV1.…` token — from stable hardware
+The app computes a **Device ID** — shown as an `MDEV1.…` token (legacy
+`ZDEV1.…` tokens from pre-rebrand versions are still accepted) — from stable hardware
 identifiers of the PC — system UUID, motherboard serial, BIOS serial where
 available — combined with fuzzy matching, so reinstalling Windows keeps the
 same identity. The owner enters that Device ID into the separate **License
 Generator** together with the business and owner names, and the generator
-produces a signed license key (`ZORV1.…`). The customer pastes the key into
+produces a signed license key (`MERQ1.…`; legacy `ZORV1.…` keys issued
+before the MERQO rebrand remain fully valid — same signature, same key). The
+customer pastes the key (or opens the license file) into
 the app, which verifies the Ed25519 signature offline and checks that the
 license belongs to this device and this business. A key copied to another
 PC will not activate there.
 
 ## For customers: activating your PC
 
-1. Install and launch Zorvian ([INSTALLATION.md](INSTALLATION.md)).
+1. Install and launch MERQO ([INSTALLATION.md](INSTALLATION.md)).
 2. On the activation screen, copy the full **Device ID** token shown for this PC
-   (it starts with `ZDEV1.`; a short display ID alone is not enough).
+   (it starts with `MDEV1.`; a short display ID alone is not enough).
 3. Send the Device ID to the software owner (Shohan Khan,
-   <helloiamshohan@gmail.com>), together with your **business name** and
+   <merqoonline@gmail.com>), together with your **business name** and
    **owner name** exactly as they should appear in the software.
 4. You will receive a license key (a long text string starting with
-   `ZORV1.`). Paste it into the activation screen and confirm.
+   `MERQ1.`), possibly as a license file (`.merqlicense`, `.lic`, `.txt`
+   or `.json`). Paste the key — or open/select the file in the activation
+   screen, which extracts the key automatically — and confirm.
 5. On success, continue to first-run business setup. The license is stored
    on this PC and re-verified automatically on every launch — no internet
    needed, ever.
@@ -45,12 +50,13 @@ for renewal; your business data is not deleted.
 The License Generator is a separate portable EXE for the owner only. Never
 distribute it to customers, and never share its private signing key.
 
-1. Launch `Zorvian-License-Generator-<version>.exe` and unlock the key store
+1. Launch the MERQO License Generator EXE and unlock the key store
    with your passphrase. (First use: generate the production keypair — see
    the key ceremony in [RELEASE.md](RELEASE.md). Back up the encrypted key
    store offline; losing the private key means you can no longer issue
    licenses that existing apps will accept.)
-2. Paste the customer's **Device ID** (`ZDEV1.…` token from their app),
+2. Paste the customer's **Device ID** (`MDEV1.…` token, or a legacy
+   `ZDEV1.…` token, from their app),
    **business name**, **owner name**,
    and choose **lifetime** or a **term/expiry**.
 3. For an additional PC of an existing business, reuse the same **Business
@@ -99,3 +105,10 @@ Business Identity, one shared LAN database on the host PC.
 If activation fails, double-check that the whole key was copied (it is long;
 partial copies are the most common cause), that it was issued for this PC's
 current Device ID, and see [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
+
+## Rebrand compatibility (v0.3.0)
+
+Existing customers do not need new licenses: `ZORV1.` keys and `ZDEV1.`
+device tokens from before the MERQO rebrand verify/parse exactly as
+before (the Ed25519 keypair and device fingerprint are unchanged). New
+licenses are issued as `MERQ1.` and new device tokens as `MDEV1.`.

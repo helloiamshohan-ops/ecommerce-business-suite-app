@@ -1,4 +1,4 @@
-// Demo mode (Track A): build-flag detection, read-only allowlist, demo
+// MERQO Demo mode: build-flag detection, read-only allowlist, demo
 // database preparation and the sample-data seeder.
 //
 // The demo build is a separate portable EXE (electron-builder.demo.json)
@@ -27,7 +27,9 @@ import type { OrderStatus } from '../shared/types';
 // v3: demo orders/shipments carry internal tracking IDs (Track G).
 // v4: canonical payment methods (bank/upay/card/other_mfs), Upay/Card
 // accounts + transactions, expanded income categories, display-text notes.
-export const DEMO_SEED_VERSION = 4;
+// v5: MERQO rebrand — demo orders carry MRQ-… internal tracking IDs
+// (sample business itself unchanged: Nokshi Online Shop).
+export const DEMO_SEED_VERSION = 7;
 export const DEMO_VIEWER_USERNAME = 'demo';
 
 // ---------------------------------------------------------------------------
@@ -75,6 +77,12 @@ const DEMO_READ_METHODS = new Set([
   // the CSV export pack (export of sample data is safe and showcases the
   // feature; it writes nothing).
   'orders.getTimeline', 'reports.exportPack',
+  // Wave-2 read-only lookups/quotes/renders (mutations stay blocked):
+  'pos.lookup', 'deliveryZones.quote', 'coupons.validate', 'templates.render',
+  'customers.risk', 'customers.statement', 'suppliers.statement',
+  'dayEnd.summary', 'salesTargets.list', 'system.health',
+  // Pure license-file parsing (no mutation, no activation) is demo-safe.
+  'license.parseFile',
 ]);
 
 /** Allowlist of methods permitted in demo mode. Everything else — every
@@ -88,7 +96,7 @@ export function isDemoReadMethod(method: string): boolean {
 
 export function demoReadOnlyError(method: string): ApiError {
   return new ApiError(
-    `DEMO_READ_ONLY: Zorvian Demo is read-only, so '${method}' is disabled. ` +
+    `DEMO_READ_ONLY: MERQO Demo is read-only, so '${method}' is disabled. ` +
     'Explore freely — nothing can be changed in the demo.',
     'DEMO_READ_ONLY');
 }
@@ -295,7 +303,7 @@ function seed(db: Db): DemoSeedSummary {
   const accountBalance = new Map<string, number>();
   const opening: [string, string, number][] = [
     ['Cash', 'cash', 80000], ['Bank', 'bank', 650000], ['Card', 'bank', 30000],
-    ['bKash', 'mobile_banking', 45000], ['Nagad', 'mobile_banking', 25000],
+    ['bKash', 'mobile_banking', 95000], ['Nagad', 'mobile_banking', 25000],
     ['Rocket', 'mobile_banking', 10000], ['Upay', 'mobile_banking', 8000],
     ['Other MFS', 'mobile_banking', 5000],
   ];
@@ -544,13 +552,13 @@ function seed(db: Db): DemoSeedSummary {
     const discount = chance(0.3) ? T(ri(2, 10) * 100) : 0;
     const total = subtotal - discount;
     const paid = Math.min(total, Math.round(total * paidRatio / 10000) * 10000);
-    run(`INSERT INTO purchases(id,supplier_id,date,subtotal_paisa,discount_paisa,total_paisa,paid_paisa,status,notes,user_id,created_at)
-         VALUES(?,?,?,?,?,?,0,'received',?,?,?)`,
-      purchaseId, supplierIds[supplierIdx], dateOf(daysAgo), subtotal, discount, total,
+    run(`INSERT INTO purchases(id,supplier_id,date,subtotal_paisa,discount_paisa,total_paisa,paid_paisa,received_total_paisa,status,notes,user_id,created_at)
+         VALUES(?,?,?,?,?,?,0,?,'received',?,?,?)`,
+      purchaseId, supplierIds[supplierIdx], dateOf(daysAgo), subtotal, discount, total, total,
       notes, ownerId, isoOf(daysAgo, 12));
     for (const l of lines) {
-      run('INSERT INTO purchase_items(id,purchase_id,product_id,qty,unit_cost_paisa,total_paisa) VALUES(?,?,?,?,?,?)',
-        id(), purchaseId, l.p.id, l.qty, l.unitCost, l.qty * l.unitCost);
+      run('INSERT INTO purchase_items(id,purchase_id,product_id,qty,received_qty,unit_cost_paisa,total_paisa) VALUES(?,?,?,?,?,?,?)',
+        id(), purchaseId, l.p.id, l.qty, l.qty, l.unitCost, l.qty * l.unitCost);
       addStock(l.p, l.qty, l.unitCost, 'purchase', purchaseId, daysAgo);
       run('UPDATE products SET purchase_price_paisa=? WHERE id=?', l.unitCost, l.p.id);
     }
@@ -849,6 +857,11 @@ function seed(db: Db): DemoSeedSummary {
   bucket(15, 31, [...Array<OrderStatus>(13).fill('delivered'), 'cancelled', 'confirmed', 'processing']);
   bucket(5, 14, [...Array<OrderStatus>(7).fill('delivered'), 'shipped', 'shipped', 'in_transit', 'in_transit', 'ready_to_ship', 'processing', 'confirmed']);
   bucket(0, 4, ['pending', 'pending', 'pending', 'pending', 'confirmed', 'confirmed', 'processing', 'ready_to_ship']);
+  // First impression: the demo dashboard opens on "Today", so today must
+  // already show delivered revenue (orders placed 2 days ago, delivered
+  // today) — never a wall of zeroes for a prospective buyer.
+  plan.push({ daysAgo: 2, status: 'delivered' }, { daysAgo: 2, status: 'delivered' },
+    { daysAgo: 2, status: 'delivered' }, { daysAgo: 1, status: 'delivered' });
   plan.sort((a, b) => b.daysAgo - a.daysAgo);
 
   const wholesaleCustomers = customers.filter((c) => c.wholesale);
@@ -1154,6 +1167,35 @@ function seed(db: Db): DemoSeedSummary {
     });
   }
 
+  // ---- Wave-2 showcase: channels, follow-ups, coupon, targets -------------------
+  // Deterministic channel spread so channel analytics/POS filters demo well.
+  const channelCycle = ['facebook', 'facebook', 'whatsapp', 'phone', 'website',
+    'facebook', 'whatsapp', 'shop', 'instagram', 'other'];
+  orders.forEach((o, i) => {
+    run('UPDATE orders SET channel=? WHERE id=?',
+      channelCycle[i % channelCycle.length], o.id);
+  });
+  const followupNotes: [string, number][] = [
+    ['Call customer to confirm delivery address', 0],
+    ['Ask for review after delivery', -1],
+    ['Remind about due payment', 1],
+  ];
+  followupNotes.forEach(([note, dueOffset], i) => {
+    const target = orders[i % Math.max(1, orders.length)];
+    run(`INSERT INTO followups(id,entity_type,entity_id,due_at,note,assigned_user_id,
+         done_at,created_by,created_at,updated_at) VALUES(?,?,?,?,?,NULL,NULL,?,?,?)`,
+      id(), 'order', target?.id ?? null, dateOf(-dueOffset), note, ownerId,
+      isoOf(2, 10), isoOf(2, 10));
+  });
+  run(`INSERT OR IGNORE INTO coupons(id,code,type,value,min_order_paisa,
+       max_discount_paisa,starts_at,ends_at,usage_limit,used_count,active,
+       created_at,updated_at)
+       VALUES('coupon-eid10','EID10','percent',10,100000,50000,NULL,NULL,100,3,1,?,?)`,
+    isoOf(10, 10), isoOf(10, 10));
+  run(`INSERT OR IGNORE INTO sales_targets(id,user_id,period,target_paisa,
+       target_orders,created_at,updated_at) VALUES(?,?,?,?,?,?,?)`,
+    id(), ownerId, dateOf(0).slice(0, 7), T(500000), 120, isoOf(5, 10), isoOf(5, 10));
+
   // ---- final account balances + settings -------------------------------------------------
   for (const [name, accountId] of accountIds) {
     run('UPDATE accounts SET balance_paisa=? WHERE id=?', accountBalance.get(name), accountId);
@@ -1169,6 +1211,9 @@ function seed(db: Db): DemoSeedSummary {
     phone: '01712345678', email: 'hello@nokshi.example.com',
     website: 'nokshi.example.com',
     address: 'House 12, Road 5, Mirpur 10, Dhaka 1216',
+    monthlySalesTargetPaisa: T(500000), creditLimitAction: 'warn',
+    paymentInfoMethod: 'bkash', paymentInfoNumber: '01712345678',
+    paymentInfoName: 'Nokshi Online Shop',
   };
   for (const [k, v] of Object.entries(settings)) setSetting(k, v);
   setSetting('order_seq', String(orderSeq));

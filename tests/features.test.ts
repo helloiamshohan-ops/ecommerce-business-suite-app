@@ -482,7 +482,7 @@ describe('M9 hashed sessions + idle timeout', () => {
 
   it('migration v3 hashes pre-existing plaintext session tokens in place', async () => {
     const { openDatabase, SCHEMA_VERSION } = await import('../src/main/db');
-    expect(SCHEMA_VERSION).toBe(4);
+    expect(SCHEMA_VERSION).toBe(6);
     const migDir = fs.mkdtempSync(path.join(os.tmpdir(), 'zorvian-mig-'));
     try {
       const dbPath = path.join(migDir, 'old.db');
@@ -613,7 +613,7 @@ describe('payment methods (owner contract) + H4 core fixes', () => {
     expect(thermal.html).not.toContain('Advance / Paid');
     const slip = await call('print.render',
       { kind: 'a4-slip', orderId: order.id, lang: 'en' });
-    expect(slip.html).toContain('@page { size: A4; margin: 8mm; }');
+    expect(slip.html).toContain('@page { size: 210mm 297mm; margin: 8mm; }');
     expect(slip.html).toContain('COD Collection Amount');
     expect(slip.html).not.toContain('Remaining (COD)');
     expect(slip.html).not.toContain('- ৳');

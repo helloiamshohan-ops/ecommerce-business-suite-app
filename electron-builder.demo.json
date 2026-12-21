@@ -1,1 +1,32 @@
-{"appId":"com.zorvian.demo","directories":{"output":"release-demo"},"extraMetadata":{"name":"zorvian-demo","productName":"Zorvian Demo","zorvianDemo":true},"files":["dist/**","dist-electron/**","package.json"],"portable":{"artifactName":"Zorvian-Demo-${version}.exe"},"productName":"Zorvian Demo","publish":null,"win":{"icon":"build/icon.ico","target":[{"arch":["x64"],"target":"portable"}]}}
+{
+  "appId": "com.zorvian.demo",
+  "directories": {
+    "output": "release-demo"
+  },
+  "extraMetadata": {
+    "name": "merqo-demo",
+    "productName": "MERQO Demo",
+    "zorvianDemo": true
+  },
+  "files": [
+    "dist/**",
+    "dist-electron/**",
+    "package.json"
+  ],
+  "portable": {
+    "artifactName": "MERQO-Demo-${version}.exe"
+  },
+  "productName": "MERQO Demo",
+  "publish": null,
+  "win": {
+    "icon": "build/icon.ico",
+    "target": [
+      {
+        "arch": [
+          "x64"
+        ],
+        "target": "portable"
+      }
+    ]
+  }
+}

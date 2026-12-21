@@ -1,5 +1,5 @@
 {
-  "author": "Shohan Khan <helloiamshohan@gmail.com>",
+  "author": "Shohan Khan <merqoonline@gmail.com>",
   "build": {
     "appId": "com.shohankhan.zorvian",
     "directories": {
@@ -21,13 +21,13 @@
       "installerSidebar": "build/installerSidebar.bmp",
       "uninstallerSidebar": "build/uninstallerSidebar.bmp",
       "createStartMenuShortcut": true,
-      "shortcutName": "Zorvian Commerce Suite",
+      "shortcutName": "MERQO e-Commerce Suite",
       "deleteAppDataOnUninstall": false
     },
     "portable": {
-      "artifactName": "Zorvian-Portable-${version}.exe"
+      "artifactName": "MERQO-Portable-${version}.exe"
     },
-    "productName": "Zorvian Commerce Suite",
+    "productName": "MERQO e-Commerce Suite",
     "win": {
       "icon": "build/icon.ico",
       "target": [
@@ -49,12 +49,14 @@
   },
   "dependencies": {
     "@fontsource/hind-siliguri": "^5.3.1",
+    "@fontsource/playfair-display": "^5.3.1",
+    "@fontsource/source-serif-4": "^5.3.2",
     "lucide-react": "^1.94.0",
     "qrcode": "^1.5.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
-  "description": "Zorvian Commerce Suite — offline Windows e-commerce business management for Bangladesh",
+  "description": "MERQO e-Commerce Suite \u2014 offline Windows e-commerce business management for Bangladesh. A Product Of MERQO Online.",
   "devDependencies": {
     "@types/node": "^24.0.0",
     "@types/qrcode": "^1.5.5",
@@ -84,5 +86,5 @@
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.electron.json --noEmit"
   },
-  "version": "0.2.1"
+  "version": "1.0.0"
 }

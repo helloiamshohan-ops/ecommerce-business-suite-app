@@ -3,6 +3,7 @@ import { Check, Columns3, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { call } from '../api';
 import { DensityToggle, Empty, ErrorBox, Field, Modal, PageHead, SearchInput, SkeletonRows, focusFirstError, useAction, useLoad, useUi } from './ui';
 import { EntityPicker } from './picker';
+import { PortalMenu } from './menu';
 import { useApp } from '../context';
 import { useI18n } from '../i18n';
 import { asRows, fmtNum, normalizePhone, parseNum, toPaisa, toTaka, v } from '../utils';
@@ -19,11 +20,16 @@ export interface CrudField {
   readKeys?: string[];    // keys to read from a row (defaults [key])
   required?: boolean;
   placeholder?: string;
+  /** Money field where empty means NULL (no limit), not ৳0. */
+  nullableMoney?: boolean;
+  /** Initial form value for a new record (e.g. 'true' for active). */
+  defaultValue?: string;
+  help?: string;
 }
 export interface CrudColumn { label: string; render: (r: Row) => React.ReactNode; right?: boolean }
 
 function fieldValue(row: Row | null, f: CrudField): string {
-  if (!row) return f.type === 'checkbox' ? 'false' : '';
+  if (!row) return f.defaultValue ?? (f.type === 'checkbox' ? 'false' : '');
   const raw = v(row, ...(f.readKeys ?? [f.key]));
   if (raw === undefined) return f.type === 'checkbox' ? 'false' : '';
   if (f.type === 'money') return String(toTaka(raw) || '');
@@ -59,7 +65,7 @@ export function CrudPage({ entity, title, singular, sub, module, columns, fields
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [colsOpen, setColsOpen] = useState(false);
   const [visibleCount, setVisibleCount] = useState(100);
-  const colsRef = useRef<HTMLSpanElement>(null);
+  const colsRef = useRef<HTMLButtonElement>(null);
   const [hiddenCols, setHiddenCols] = useState<string[]>(() => {
     try { return JSON.parse(localStorage.getItem(`zorvian.cols.${entity}`) || '[]'); } catch { return []; }
   });
@@ -72,24 +78,18 @@ export function CrudPage({ entity, title, singular, sub, module, columns, fields
     localStorage.setItem(`zorvian.cols.${entity}`, JSON.stringify(next));
     return next;
   });
-  const effective = search || globalSearch;
+  // Debounce typing so each keystroke doesn't hit the service.
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  useEffect(() => {
+    const id = setTimeout(() => setDebouncedSearch(search), 250);
+    return () => clearTimeout(id);
+  }, [search]);
+  const effective = debouncedSearch || globalSearch;
   const { data, error, loading, reload } = useLoad(
     () => call(`${entity}.list`, { search: effective || undefined, limit: 300 }), [effective, entity]);
   const rows = asRows(data);
   const visibleRows = rows.slice(0, visibleCount);
   useEffect(() => { setVisibleCount(100); }, [effective, entity]);
-  // Close the column-visibility menu on outside click / Escape.
-  useEffect(() => {
-    if (!colsOpen) return;
-    const onDown = (e: MouseEvent) => {
-      if (colsRef.current && !colsRef.current.contains(e.target as Node)) setColsOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setColsOpen(false); };
-    document.addEventListener('mousedown', onDown);
-    document.addEventListener('keydown', onKey);
-    return () => { document.removeEventListener('mousedown', onDown);
-      document.removeEventListener('keydown', onKey); };
-  }, [colsOpen]);
   const item = singular ?? title;
   const recordWord = (n: number) => t(n === 1 ? 'common.record' : 'common.records');
   const searching = Boolean(effective?.trim());
@@ -115,7 +115,8 @@ export function CrudPage({ entity, title, singular, sub, module, columns, fields
     const payload: Row = {};
     for (const f of fields) {
       const raw = form[f.key] ?? '';
-      if (f.type === 'money') payload[f.key] = toPaisa(raw);
+      if (f.type === 'money') payload[f.key] =
+        raw.trim() === '' && f.nullableMoney ? null : toPaisa(raw);
       else if (f.type === 'number') payload[f.key] = raw.trim() === '' ? null : parseNum(raw);
       else if (f.type === 'checkbox') payload[f.key] = raw === 'true';
       else if (/phone/i.test(f.key)) payload[f.key] = raw === '' ? null : normalizePhone(raw);
@@ -162,18 +163,17 @@ export function CrudPage({ entity, title, singular, sub, module, columns, fields
             : t('common.recordsCount', { count: fmtNum(rows.length), record: recordWord(rows.length) })}</span>)}
         <span className="grow" />
         <DensityToggle />
-        <span className="menu-wrap" ref={colsRef}>
-          <button className="btn outline sm" onClick={() => setColsOpen(!colsOpen)}
-            aria-expanded={colsOpen} title={t('common.columnsTitle')}><Columns3 size={14} /> {t('common.columns')}</button>
-          {colsOpen && (
-            <div className="menu col-menu" role="menu" aria-label={t('common.columnVisibility')}>
-              {columns.map((c, i) => (
-                <label key={i} className="col-menu-item">
-                  <input type="checkbox" checked={!hiddenCols.includes(String(i))}
-                    onChange={() => toggleCol(i)} /> {c.label}
-                </label>))}
-            </div>)}
-        </span>
+        <button ref={colsRef} className="btn outline sm" onClick={() => setColsOpen(!colsOpen)}
+          aria-haspopup="menu" aria-expanded={colsOpen} title={t('common.columnsTitle')}>
+          <Columns3 size={14} /> {t('common.columns')}</button>
+        <PortalMenu anchorRef={colsRef} open={colsOpen} onClose={() => setColsOpen(false)}
+          className="col-menu" ariaLabel={t('common.columnVisibility')}>
+          {columns.map((c, i) => (
+            <label key={i} className="col-menu-item">
+              <input type="checkbox" checked={!hiddenCols.includes(String(i))}
+                onChange={() => toggleCol(i)} /> {c.label}
+            </label>))}
+        </PortalMenu>
       </div>
 
       {loading && rows.length === 0 && <SkeletonRows label={t('common.loadingItem', { item: title })} />}
@@ -255,7 +255,7 @@ export function CrudPage({ entity, title, singular, sub, module, columns, fields
               <div key={f.key}
                 style={f.type === 'textarea' || f.type === 'checkbox' ? { gridColumn: '1 / -1' } : undefined}>
                 <Field label={f.type === 'checkbox' ? '' : f.label + (f.type === 'money' ? ' ৳' : '')} required={f.required}
-                  error={errors[f.key] || undefined}>
+                  hint={f.help} error={errors[f.key] || undefined}>
                   {f.type === 'picker' && f.pickerEntity
                     ? <EntityPicker entity={f.pickerEntity} value={form[f.key] ?? ''}
                         placeholder={f.placeholder ?? t('common.searchItem', { item: f.label })}

@@ -16,6 +16,10 @@ export interface SystemStatus {
   readOnly?: boolean;
   /** Track D: business logo as data URL, if uploaded. */
   logoDataUrl?: string | null;
+  /** Core track may surface LAN health on status too (all optional). */
+  latencyMs?: number | null;
+  lanHost?: string | null;
+  lanLastError?: string | null;
 }
 
 export interface Me {
@@ -51,3 +55,9 @@ export const PERMISSION_MODULES = [
   'returns', 'reports', 'users', 'settings',
 ];
 export const PERMISSION_ACTIONS = ['view', 'create', 'edit', 'delete', 'print', 'export', 'approve', 'manage'];
+
+export const ORDER_CHANNELS = [
+  'facebook', 'whatsapp', 'instagram', 'phone', 'website', 'shop', 'pos', 'other',
+] as const;
+
+export const PURCHASE_STATUSES = ['draft', 'ordered', 'partial', 'received', 'cancelled'] as const;

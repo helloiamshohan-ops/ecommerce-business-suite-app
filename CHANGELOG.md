@@ -1,11 +1,62 @@
 # Changelog
 
-All notable changes to Zorvian Commerce Suite are documented here.
+All notable changes to MERQO e-Commerce Suite (formerly Zorvian Commerce Suite) are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/); versions
 follow [Semantic Versioning](https://semver.org/). Release notes for GitHub
 Releases are extracted from this file (see docs/RELEASE.md).
 
 ## [Unreleased]
+
+## [1.0.0] - 2026-12-21
+
+**MERQO e-Commerce Suite 1.0.0 — A Product Of MERQO Online.**
+Owner: Shohan Khan <merqoonline@gmail.com>. The Zorvian product is
+rebranded MERQO; existing installs, data, ZORV1. licenses, ZDEV1. device
+tokens and ZRV- tracking IDs remain valid after upgrading.
+
+### Changed
+- **Rebrand**: MERQO e-Commerce Suite everywhere (app, demo, License
+  Generator, installer, print, docs); new Variant 3 "Ascending Ribbon"
+  emerald/teal-to-gold flowing-ribbon M logo, optically centre-aligned,
+  identical in EXE/taskbar/installer/sidebar/login/print; "Merqo ES"
+  lockup; About shows MERQO Online, owner, support email and
+  "A Product Of MERQO Online."
+- **Sidebar identity swap**: business name/logo on top, MERQO software
+  identity in the footer. **Light mode only** premium emerald/gold/ivory
+  palette. **Collapsible** left navigation (persisted, Ctrl+B, tooltips).
+- **Typography**: Source Serif 4 + Playfair Display (English), Hind
+  Siliguri (Bengali), all bundled offline; natural Dhaka business Bengali.
+- **Dashboard**: time-based greeting, live clock, today snapshot, monthly
+  goal, pending actions, top products; time filter defaults to **Today**.
+- Licensing issues **MERQ1.** keys / **MDEV1.** device tokens (legacy
+  accepted); **license file upload** (.txt/.lic/.json, drag-and-drop) in
+  the app and .txt license export from the Generator. Tracking IDs now
+  **MRQ-xxxxx-c** (legacy searchable). Backups now `merqo-*`.
+- Print: exact thermal/A4 geometry, centred logo, plain-text tracking ID
+  primary, 20mm signature space on A4 documents.
+- Performance: lazy pages, DB indexes (schema v5/v6), LAN auto-reconnect
+  with latency/status and trusted-network warning.
+
+### Added (competitor parity, all offline, no paid APIs)
+- **POS / quick sale** with barcode-scan input, split payments, receipt.
+- Order **channel/tags/assignee**, channel & staff analytics, sales targets.
+- **Delivery zone/charge rules** with free-above and weight steps.
+- **WhatsApp/SMS message templates** (copy-only EN/BN) + follow-up reminders.
+- Customer **khata**: credit limits with audited override, printable
+  customer/supplier statements.
+- Purchase orders with **partial receiving** and reorder-to-draft.
+- Pick/packing lists, bulk dispatch sheet, **day-end Z-report**.
+- **Coupons**, automatic wholesale pricing, customer risk flags,
+  payment-info QR on invoices.
+
+### Initiative additions
+- Data **health check** + audit/activity viewer in Settings.
+- Premium **motion system** (transform/opacity only, reduced-motion and
+  settings toggle respected), Alt+Q POS shortcut, demo seed guaranteeing
+  delivered revenue today so the demo dashboard shows real numbers.
+- Master requirements checklist with evidence
+  (docs/REQUIREMENTS_CHECKLIST.md) and competitor gap analysis
+  (docs/COMPETITOR_GAP.md).
 
 ## [0.2.1] - 2026-12-21
 

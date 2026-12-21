@@ -25,13 +25,14 @@
  * clip, including in headings (styles.css uses 1.15–1.3 there).
  */
 body.lang-en {
-  font-family: "Segoe UI Variable Text", "Segoe UI", "Hind Siliguri",
-    "Nirmala UI", "Noto Sans Bengali", system-ui, -apple-system, Roboto,
-    "Helvetica Neue", Arial, sans-serif;
+  /* Source Serif 4 primary; Hind Siliguri catches Bengali user content. */
+  font-family: "Source Serif 4", "Hind Siliguri", Georgia,
+    "Nirmala UI", "Noto Sans Bengali", "Times New Roman", serif;
+  font-variant-numeric: tabular-nums;
 }
 body.lang-bn {
-  font-family: "Hind Siliguri", "Segoe UI Variable Text", "Segoe UI",
-    "Nirmala UI", "Noto Sans Bengali", system-ui, sans-serif;
+  font-family: "Hind Siliguri", "Source Serif 4",
+    "Nirmala UI", "Noto Sans Bengali", sans-serif;
   line-height: 1.65;
   overflow-wrap: break-word;
 }
@@ -94,16 +95,23 @@ body.lang-bn .chip {
 .lang-switcher button[aria-pressed="true"] {
   background: var(--accent, #065f46); color: #fff;
 }
-.lang-switcher button:focus-visible { outline: 2px solid var(--gold-500, #c9a227); outline-offset: 1px; }
+.lang-switcher button:focus-visible { outline: 2px solid var(--gold-500, #c98a1b); outline-offset: 1px; }
 .auth-lang { display: flex; justify-content: flex-end; margin-bottom: 14px; }
 @media (max-width: 1180px) { .topbar .lang-switcher button { padding: 4px 7px; } }
 
 /* DA-057: the Latin brand lockup keeps its uppercase/letterspaced sub
    ("COMMERCE SUITE") in BN mode — it is a logo, not Bengali text, and
    the blanket reset above made it lose its shape vs EN. */
-body.lang-bn .brand span {
+body.lang-bn .auth-merqo-brand .brand-text span {
   letter-spacing: 0.18em;
   text-transform: uppercase;
+}
+/* Playfair has no Bengali glyphs: display headings in BN use Hind
+   Siliguri bold (Latin wordmark keeps Playfair via .about-wordmark). */
+body.lang-bn h1, body.lang-bn .dash-greeting, body.lang-bn .kpi .val,
+body.lang-bn .dash-clock-time, body.lang-bn .dash-snapshot-val,
+body.lang-bn .dash-goal-revenue, body.lang-bn .dash-cod-total {
+  font-family: "Hind Siliguri", "Nirmala UI", "Noto Sans Bengali", sans-serif;
 }
 /* DA-057: fixed-height pills crowd Bengali conjuncts/matras — let them
    grow with the text instead of clipping it. */

@@ -1,7 +1,7 @@
-# Release Process — Zorvian Commerce Suite
+# Release Process — MERQO e-Commerce Suite
 
 How a production release is cut, and the licensing key ceremony that **must**
-happen before the first one. Owner: Shohan Khan <helloiamshohan@gmail.com>.
+happen before the first one. Owner: Shohan Khan <merqoonline@gmail.com>.
 
 ## Versioning
 
@@ -120,9 +120,9 @@ private is strongly recommended).
 
 | Asset | Audience |
 |---|---|
-| `Zorvian Commerce Suite Setup <version>.exe` (NSIS) | Customers |
-| `Zorvian-Portable-<version>.exe` | Customers |
-| `Zorvian-License-Generator-<version>.exe` | **Owner only — do not distribute to customers.** Consider removing it from the public release assets and keeping the CI/release artifact privately if the repository or release is public. |
+| `MERQO e-Commerce Suite Setup <version>.exe` (NSIS) | Customers |
+| `MERQO-Portable-<version>.exe` | Customers |
+| `MERQO-License-Generator-<version>.exe` | **Owner only — do not distribute to customers.** Consider removing it from the public release assets and keeping the CI/release artifact privately if the repository or release is public. |
 | `SHA256SUMS.txt` | Everyone (download verification) |
 | `README.md` | Everyone |
 

@@ -92,16 +92,16 @@ const BN_ERRORS: Array<[RegExp, string]> = [
   [/^No signing key exists yet\.$/, 'এখনো কোনো সাইনিং কী নেই।'],
   [/^No public key available yet\.$/, 'এখনো কোনো পাবলিক কী নেই।'],
   [/^No license key to export\.$/, 'এক্সপোর্ট করার মতো লাইসেন্স কী নেই।'],
-  [/^Device ID is not recognised\. Paste the full ZDEV1\..*$/,
-    'ডিভাইস আইডি চেনা যাচ্ছে না। কাস্টমার অ্যাপে দেখানো পুরো ZDEV1.… টোকেনটি (অথবা ৬৪ অক্ষরের ফিঙ্গারপ্রিন্ট) পেস্ট করুন — ছোট গ্রুপ করা ডিসপ্লে আইডি যথেষ্ট নয়।'],
-  [/^Device ID is not recognised \(expected ZDEV1\..*$/,
-    'ডিভাইস আইডি চেনা যাচ্ছে না (ZDEV1.… টোকেন বা ৬৪ অক্ষরের ফিঙ্গারপ্রিন্ট দরকার)।'],
+  [/^Device ID is not recognised\. Paste the full (?:MDEV1|ZDEV1)\..*$/,
+    'ডিভাইস আইডি চেনা যাচ্ছে না। কাস্টমার অ্যাপে দেখানো পুরো MDEV1.… টোকেনটি (পুরনো ZDEV1.…-ও চলবে) (অথবা ৬৪ অক্ষরের ফিঙ্গারপ্রিন্ট) পেস্ট করুন — ছোট গ্রুপ করা ডিসপ্লে আইডি যথেষ্ট নয়।'],
+  [/^Device ID is not recognised \(expected (?:MDEV1|ZDEV1)\..*$/,
+    'ডিভাইস আইডি চেনা যাচ্ছে না (MDEV1.… টোকেন বা ৬৪ অক্ষরের ফিঙ্গারপ্রিন্ট দরকার)।'],
   [/^Passphrase must be at least 8 characters$/,
     'পাসফ্রেজ কমপক্ষে ৮ অক্ষরের হতে হবে।'],
   [/^Incorrect passphrase or corrupted key file$/,
     'পাসফ্রেজ ভুল, অথবা কী ফাইলটি নষ্ট।'],
-  [/^Not a Zorvian encrypted private key file$/,
-    'এটি Zorvian-এর এনক্রিপ্ট করা প্রাইভেট কী ফাইল নয়।'],
+  [/^Not a (?:MERQO|Zorvian) encrypted private key file$/,
+    'এটি MERQO-এর এনক্রিপ্ট করা প্রাইভেট কী ফাইল নয়।'],
   [/^Unsupported encrypted key parameters$/,
     'এনক্রিপ্ট করা কী-এর প্যারামিটার সমর্থিত নয়।'],
   [/^(Private key|Decrypted key) is not Ed25519$/,
@@ -116,7 +116,7 @@ const BN_ERRORS: Array<[RegExp, string]> = [
   [/^expiresAt must be in the future$/,
     'মেয়াদ শেষের তারিখ ভবিষ্যতের হতে হবে।'],
   [/^License key format is not recognised.*$/,
-    'লাইসেন্স কী-এর ফরম্যাট চেনা যাচ্ছে না (ZORV1.<payload>.<signature> দরকার)।'],
+    'লাইসেন্স কী-এর ফরম্যাট চেনা যাচ্ছে না (MERQ1.<payload>.<signature> দরকার; পুরনো ZORV1.-ও চলবে)।'],
   [/^License payload is corrupted$/, 'লাইসেন্সের তথ্য নষ্ট হয়ে গেছে।'],
   [/^License payload is incomplete$/, 'লাইসেন্সের তথ্য অসম্পূর্ণ।'],
   [/^License signature has an invalid length$/,
@@ -153,48 +153,165 @@ async function invoke<T>(method: string, params?: Record<string, unknown>): Prom
 type Tab = 'generate' | 'validate' | 'history' | 'keys';
 
 /**
- * Brand mark: inline SVG identical to build/icon.svg (the EXE/taskbar icon) —
- * same 512 viewBox, emerald tile, sheen, hairline frames, split-ribbon gold Z
- * paths and gradient stops. Gradient ids are per-instance (useId).
+ * Brand mark: inline SVG identical to build/icon.svg — the official MERQO
+ * Ascending Ribbon M (owner-selected Variant 3): segmented ribbon strokes
+ * (centreline/width/emerald-teal-gold ramp from
+ * docs/branding/merqo-mark.svg) scaled 0.78125 onto the deep-emerald tile.
+ * Segment data is generated from the same geometry as scripts/make-icon.mjs;
+ * do not hand-edit individual segments.
  */
+const BRAND_SEGMENTS: Array<[string, string, number]> = [
+  ["M 96.0 398.0 L 96.8 394.3", "rgb(176, 239, 227)", 19.4],
+  ["M 96.8 394.3 L 97.6 389.8", "rgb(171, 236, 224)", 22.3],
+  ["M 97.6 389.8 L 98.6 384.5", "rgb(166, 234, 221)", 25.3],
+  ["M 98.6 384.5 L 99.6 378.7", "rgb(161, 231, 218)", 28.3],
+  ["M 99.6 378.7 L 100.7 372.4 L 101.8 365.6", "rgb(156, 229, 216)", 31.3],
+  ["M 101.8 365.6 L 103.1 358.4", "rgb(151, 226, 213)", 34.3],
+  ["M 103.1 358.4 L 104.5 351.0", "rgb(146, 224, 210)", 37.4],
+  ["M 104.5 351.0 L 106.0 343.4", "rgb(141, 222, 208)", 40.4],
+  ["M 106.0 343.4 L 107.6 335.7", "rgb(136, 219, 205)", 43.5],
+  ["M 107.6 335.7 L 109.3 327.9 L 111.2 320.3", "rgb(131, 217, 202)", 46.6],
+  ["M 111.2 320.3 L 113.2 312.8", "rgb(126, 214, 199)", 49.7],
+  ["M 113.2 312.8 L 115.3 305.5", "rgb(121, 212, 197)", 52.8],
+  ["M 115.3 305.5 L 117.6 298.5", "rgb(116, 209, 194)", 55.9],
+  ["M 117.6 298.5 L 120.0 292.0", "rgb(111, 207, 191)", 66.1],
+  ["M 120.0 292.0 L 122.6 285.6 L 125.5 279.0", "rgb(106, 204, 188)", 66.2],
+  ["M 125.5 279.0 L 128.5 272.3", "rgb(101, 202, 186)", 66.4],
+  ["M 128.5 272.3 L 131.8 265.5", "rgb(96, 200, 183)", 66.5],
+  ["M 131.8 265.5 L 135.1 258.6", "rgb(91, 197, 180)", 66.7],
+  ["M 135.1 258.6 L 138.7 251.8 L 142.3 245.1", "rgb(86, 195, 178)", 66.8],
+  ["M 142.3 245.1 L 146.0 238.5", "rgb(81, 192, 175)", 67.0],
+  ["M 146.0 238.5 L 149.8 232.1", "rgb(76, 190, 172)", 67.1],
+  ["M 149.8 232.1 L 153.6 225.8", "rgb(71, 187, 169)", 67.2],
+  ["M 153.6 225.8 L 157.4 219.9", "rgb(66, 185, 167)", 67.4],
+  ["M 157.4 219.9 L 161.2 214.3 L 165.0 209.0", "rgb(61, 182, 164)", 67.5],
+  ["M 165.0 209.0 L 168.8 204.2", "rgb(56, 180, 161)", 67.7],
+  ["M 168.8 204.2 L 172.4 199.8", "rgb(51, 177, 158)", 67.8],
+  ["M 172.4 199.8 L 176.0 196.0", "rgb(46, 175, 156)", 67.9],
+  ["M 176.0 196.0 L 179.5 192.5", "rgb(41, 172, 153)", 68.1],
+  ["M 179.5 192.5 L 183.2 189.0 L 186.8 185.6", "rgb(36, 170, 150)", 68.2],
+  ["M 186.8 185.6 L 190.5 182.5", "rgb(31, 168, 148)", 68.3],
+  ["M 190.5 182.5 L 194.2 179.5", "rgb(26, 165, 145)", 68.4],
+  ["M 194.2 179.5 L 198.0 176.9", "rgb(21, 163, 142)", 68.6],
+  ["M 198.0 176.9 L 201.7 174.5 L 205.4 172.6", "rgb(16, 160, 139)", 68.7],
+  ["M 205.4 172.6 L 209.0 171.2", "rgb(14, 158, 137)", 68.8],
+  ["M 209.0 171.2 L 212.6 170.2", "rgb(14, 155, 134)", 68.9],
+  ["M 212.6 170.2 L 216.1 169.8", "rgb(13, 153, 132)", 69.0],
+  ["M 216.1 169.8 L 219.5 170.0", "rgb(13, 151, 130)", 69.1],
+  ["M 219.5 170.0 L 222.9 170.9 L 226.1 172.4", "rgb(13, 148, 127)", 69.2],
+  ["M 226.1 172.4 L 229.1 174.8", "rgb(12, 146, 125)", 69.3],
+  ["M 229.1 174.8 L 232.0 178.0", "rgb(12, 143, 123)", 69.4],
+  ["M 232.0 178.0 L 234.7 182.6", "rgb(12, 141, 120)", 69.5],
+  ["M 234.7 182.6 L 237.2 189.1", "rgb(11, 139, 118)", 69.6],
+  ["M 237.2 189.1 L 239.4 197.1 L 241.5 206.4", "rgb(11, 136, 116)", 69.7],
+  ["M 241.5 206.4 L 243.5 216.7", "rgb(11, 134, 113)", 69.8],
+  ["M 243.5 216.7 L 245.4 227.7", "rgb(11, 131, 111)", 69.8],
+  ["M 245.4 227.7 L 247.2 239.0", "rgb(10, 129, 108)", 69.9],
+  ["M 247.2 239.0 L 249.0 250.5", "rgb(10, 127, 106)", 70.0],
+  ["M 249.0 250.5 L 250.8 261.8 L 252.6 272.6", "rgb(10, 124, 104)", 70.1],
+  ["M 252.6 272.6 L 254.5 282.7", "rgb(9, 122, 101)", 70.1],
+  ["M 254.5 282.7 L 256.5 291.8", "rgb(9, 120, 99)", 70.2],
+  ["M 256.5 291.8 L 258.6 299.6", "rgb(9, 117, 97)", 70.3],
+  ["M 258.6 299.6 L 260.8 305.7 L 263.3 309.9", "rgb(8, 115, 94)", 70.3],
+  ["M 263.3 309.9 L 266.0 312.0", "rgb(8, 112, 92)", 70.4],
+  ["M 266.0 312.0 L 268.9 311.9", "rgb(8, 110, 90)", 70.4],
+  ["M 268.9 311.9 L 271.9 310.1", "rgb(7, 108, 87)", 70.5],
+  ["M 271.9 310.1 L 275.0 306.7", "rgb(7, 105, 85)", 70.5],
+  ["M 275.0 306.7 L 278.3 301.9 L 281.6 295.9", "rgb(7, 103, 82)", 70.5],
+  ["M 281.6 295.9 L 285.0 288.9", "rgb(7, 100, 80)", 70.6],
+  ["M 285.0 288.9 L 288.5 281.2", "rgb(6, 98, 78)", 70.6],
+  ["M 288.5 281.2 L 292.1 272.8", "rgb(6, 96, 75)", 70.6],
+  ["M 292.1 272.8 L 295.8 263.9", "rgb(6, 93, 73)", 70.7],
+  ["M 295.8 263.9 L 299.4 254.8 L 303.2 245.7", "rgb(5, 91, 71)", 70.7],
+  ["M 303.2 245.7 L 306.9 236.7", "rgb(5, 88, 68)", 70.7],
+  ["M 306.9 236.7 L 310.7 228.1", "rgb(5, 86, 66)", 70.7],
+  ["M 310.7 228.1 L 314.5 219.9", "rgb(4, 84, 64)", 70.7],
+  ["M 314.5 219.9 L 318.2 212.5 L 322.0 206.0", "rgb(4, 81, 61)", 70.7],
+  ["M 322.0 206.0 L 325.8 199.9", "rgb(6, 80, 59)", 70.7],
+  ["M 325.8 199.9 L 329.8 193.5", "rgb(11, 81, 58)", 70.7],
+  ["M 329.8 193.5 L 333.8 187.0", "rgb(16, 82, 57)", 70.7],
+  ["M 333.8 187.0 L 338.0 180.4", "rgb(20, 83, 56)", 70.7],
+  ["M 338.0 180.4 L 342.1 173.8 L 346.4 167.2", "rgb(25, 84, 55)", 70.7],
+  ["M 346.4 167.2 L 350.6 160.7", "rgb(29, 85, 54)", 70.7],
+  ["M 350.6 160.7 L 354.9 154.5", "rgb(34, 86, 52)", 70.6],
+  ["M 354.9 154.5 L 359.1 148.5", "rgb(39, 87, 51)", 70.6],
+  ["M 359.1 148.5 L 363.3 142.9", "rgb(43, 88, 50)", 70.6],
+  ["M 363.3 142.9 L 367.4 137.6 L 371.4 132.9", "rgb(48, 89, 49)", 70.5],
+  ["M 371.4 132.9 L 375.2 128.7", "rgb(52, 90, 48)", 70.5],
+  ["M 375.2 128.7 L 379.0 125.1", "rgb(57, 91, 47)", 70.5],
+  ["M 379.0 125.1 L 382.6 122.2", "rgb(62, 92, 45)", 70.4],
+  ["M 382.6 122.2 L 386.0 120.0", "rgb(66, 93, 44)", 70.4],
+  ["M 386.0 120.0 L 389.3 118.5 L 392.7 117.4", "rgb(71, 94, 43)", 70.3],
+  ["M 392.7 117.4 L 396.0 116.7", "rgb(76, 95, 42)", 70.3],
+  ["M 396.0 116.7 L 399.4 116.5", "rgb(80, 96, 41)", 70.2],
+  ["M 399.4 116.5 L 402.6 116.8", "rgb(85, 97, 40)", 70.1],
+  ["M 402.6 116.8 L 405.8 117.5 L 408.9 118.6", "rgb(89, 98, 38)", 70.1],
+  ["M 408.9 118.6 L 411.9 120.2", "rgb(94, 99, 37)", 70.0],
+  ["M 411.9 120.2 L 414.7 122.3", "rgb(99, 100, 36)", 69.9],
+  ["M 414.7 122.3 L 417.3 124.9", "rgb(103, 101, 35)", 69.8],
+  ["M 417.3 124.9 L 419.7 127.9", "rgb(108, 102, 34)", 69.8],
+  ["M 419.7 127.9 L 422.0 131.3 L 423.9 135.3", "rgb(112, 103, 32)", 69.7],
+  ["M 423.9 135.3 L 425.6 139.7", "rgb(117, 104, 31)", 69.6],
+  ["M 425.6 139.7 L 427.0 144.6", "rgb(122, 105, 30)", 69.5],
+  ["M 427.0 144.6 L 428.0 150.0", "rgb(126, 106, 29)", 69.4],
+  ["M 428.0 150.0 L 428.6 156.4", "rgb(131, 107, 28)", 69.3],
+  ["M 428.6 156.4 L 428.6 164.3 L 428.1 173.4", "rgb(136, 108, 27)", 69.2],
+  ["M 428.1 173.4 L 427.2 183.5", "rgb(139, 110, 26)", 69.1],
+  ["M 427.2 183.5 L 426.0 194.3", "rgb(142, 112, 27)", 69.0],
+  ["M 426.0 194.3 L 424.6 205.7", "rgb(144, 114, 28)", 68.9],
+  ["M 424.6 205.7 L 423.0 217.4 L 421.2 229.2", "rgb(146, 116, 29)", 68.8],
+  ["M 421.2 229.2 L 419.5 240.9", "rgb(149, 118, 30)", 68.7],
+  ["M 419.5 240.9 L 417.9 252.2", "rgb(151, 120, 31)", 68.6],
+  ["M 417.9 252.2 L 416.4 263.0", "rgb(154, 122, 32)", 68.4],
+  ["M 416.4 263.0 L 415.2 272.9", "rgb(156, 124, 33)", 68.3],
+  ["M 415.2 272.9 L 414.2 281.8 L 413.6 289.4", "rgb(158, 126, 34)", 68.2],
+  ["M 413.6 289.4 L 413.5 295.6", "rgb(161, 128, 35)", 68.1],
+  ["M 413.5 295.6 L 414.0 300.0", "rgb(163, 131, 36)", 67.9],
+  ["M 414.0 300.0 L 415.0 302.8", "rgb(166, 133, 37)", 67.8],
+  ["M 415.0 302.8 L 416.3 304.4", "rgb(168, 135, 38)", 67.7],
+  ["M 416.3 304.4 L 418.0 304.9 L 419.9 304.4", "rgb(170, 137, 39)", 67.5],
+  ["M 419.9 304.4 L 422.2 302.9", "rgb(173, 139, 40)", 67.4],
+  ["M 422.2 302.9 L 424.6 300.8", "rgb(175, 141, 41)", 67.2],
+  ["M 424.6 300.8 L 427.2 297.9", "rgb(178, 143, 42)", 67.1],
+  ["M 427.2 297.9 L 430.0 294.5", "rgb(180, 145, 43)", 67.0],
+  ["M 430.0 294.5 L 432.9 290.7 L 435.8 286.6", "rgb(182, 147, 44)", 66.8],
+  ["M 435.8 286.6 L 438.7 282.3", "rgb(185, 149, 45)", 66.7],
+  ["M 438.7 282.3 L 441.6 277.9", "rgb(187, 151, 46)", 66.5],
+  ["M 441.6 277.9 L 444.4 273.5", "rgb(190, 153, 47)", 66.4],
+  ["M 444.4 273.5 L 447.1 269.4 L 449.6 265.5", "rgb(192, 155, 48)", 66.2],
+  ["M 449.6 265.5 L 452.0 262.0", "rgb(194, 157, 49)", 66.1],
+  ["M 452.0 262.0 L 454.3 258.5", "rgb(197, 159, 50)", 55.9],
+  ["M 454.3 258.5 L 456.7 254.6", "rgb(199, 161, 51)", 52.8],
+  ["M 456.7 254.6 L 459.1 250.4", "rgb(202, 163, 52)", 49.7],
+  ["M 459.1 250.4 L 461.6 245.9 L 464.1 241.2", "rgb(204, 165, 53)", 46.6],
+  ["M 464.1 241.2 L 466.5 236.4", "rgb(207, 168, 54)", 43.5],
+  ["M 466.5 236.4 L 469.0 231.5", "rgb(209, 170, 55)", 40.4],
+  ["M 469.0 231.5 L 471.4 226.6", "rgb(211, 172, 56)", 37.4],
+  ["M 471.4 226.6 L 473.7 221.8", "rgb(214, 174, 57)", 34.3],
+  ["M 473.7 221.8 L 475.9 217.1 L 478.0 212.7", "rgb(216, 176, 58)", 31.3],
+  ["M 478.0 212.7 L 480.0 208.5", "rgb(219, 178, 59)", 28.3],
+  ["M 480.0 208.5 L 481.8 204.7", "rgb(221, 180, 60)", 25.3],
+  ["M 481.8 204.7 L 483.4 201.3", "rgb(223, 182, 61)", 22.3],
+  ["M 483.4 201.3 L 484.8 198.4 L 486.0 196.0", "rgb(226, 184, 62)", 19.4]
+];
 function Logo({ size = 42 }: { size?: number }) {
   const uid = useId().replace(/[^a-zA-Z0-9]/g, '');
   return (
     <svg width={size} height={size} viewBox="0 0 512 512" aria-hidden="true" className="logo-mark"
-      style={{ display: 'block', boxShadow: 'none', borderRadius: 0,
-        filter: 'drop-shadow(0 6px 14px rgba(0, 0, 0, 0.35))' }}>
+      style={{ display: 'block', filter: 'drop-shadow(0 6px 14px rgba(0, 0, 0, 0.35))' }}>
       <defs>
         <linearGradient id={`${uid}-bg`} x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#0E7A5C" />
-          <stop offset="0.45" stopColor="#065F46" />
-          <stop offset="0.78" stopColor="#04382A" />
-          <stop offset="1" stopColor="#02231A" />
-        </linearGradient>
-        <linearGradient id={`${uid}-goldTop`} x1="0" y1="0" x2="0.35" y2="1">
-          <stop offset="0" stopColor="#FFE9A8" />
-          <stop offset="0.45" stopColor="#F3C94E" />
-          <stop offset="1" stopColor="#D99A22" />
-        </linearGradient>
-        <linearGradient id={`${uid}-goldBottom`} x1="0" y1="0" x2="0.35" y2="1">
-          <stop offset="0" stopColor="#E8B33C" />
-          <stop offset="0.55" stopColor="#C98A1B" />
-          <stop offset="1" stopColor="#9A6508" />
-        </linearGradient>
-        <linearGradient id={`${uid}-sheen`} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="#FFFFFF" stopOpacity="0.18" />
-          <stop offset="0.42" stopColor="#FFFFFF" stopOpacity="0" />
+          <stop offset="0" stopColor="#064E3B" />
+          <stop offset="1" stopColor="#032E22" />
         </linearGradient>
       </defs>
-      <rect x="16" y="16" width="480" height="480" rx="112" fill={`url(#${uid}-bg)`} />
-      <rect x="16" y="16" width="480" height="480" rx="112" fill={`url(#${uid}-sheen)`} />
-      <rect x="31" y="31" width="450" height="450" rx="98" fill="none"
-        stroke="#E8B33C" strokeOpacity="0.38" strokeWidth="3" />
-      <rect x="17.5" y="17.5" width="477" height="477" rx="110" fill="none"
-        stroke="#FFFFFF" strokeOpacity="0.14" strokeWidth="3" />
-      <path d="M150 128 H362 L384 150 V196 L319 246 H219 L284 196 H128 V150 Z"
-        fill={`url(#${uid}-goldTop)`} />
-      <path d="M293 266 L228 316 H384 V362 L362 384 H150 L128 362 V316 L193 266 Z"
-        fill={`url(#${uid}-goldBottom)`} />
+      <rect width="512" height="512" rx="112" fill={`url(#${uid}-bg)`} />
+      <g transform="translate(27.9,62.3) scale(0.78125)">
+        {BRAND_SEGMENTS.map(([d, stroke, width], i) => (
+          <path key={i} d={d} fill="none" stroke={stroke} strokeWidth={width}
+            strokeLinecap="round" strokeLinejoin="round" />
+        ))}
+      </g>
     </svg>
   );
 }
@@ -305,6 +422,53 @@ function MetaGrid({ items }: { items: Array<{ label: string; value: string; mono
   );
 }
 
+
+/** Plain-text license file (.txt) — human-readable header + the key. The
+ *  main app's activation import extracts the MERQ1./ZORV1. key from this
+ *  text, so customers can paste or import the whole file. */
+function licenseTextFile(licenseKey: string, p: Omit<LicensePayload, 'v'>): { filename: string; text: string } {
+  const safe = p.businessName.replace(/[^\w-]+/g, '_').slice(0, 40) || 'business';
+  const lines = [
+    'MERQO e-Commerce Suite — License',
+    'A Product Of MERQO Online.',
+    '',
+    `Business: ${p.businessName}`,
+    `Owner: ${p.ownerName}`,
+    `Business ID: ${p.businessId}`,
+    `License ID: ${p.licenseId}`,
+    `Type: ${p.type === 'lifetime' ? 'Lifetime' : `Term (expires ${p.expiresAt?.slice(0, 10) ?? ''})`}`,
+    `Issued: ${p.issuedAt.slice(0, 10)}`,
+    `Device fingerprint: ${p.deviceFingerprint}`,
+    '',
+    'License key:',
+    licenseKey,
+    '',
+    'Paste this key (or import this file) on the MERQO activation screen.',
+    'Support: MERQO Online · Owner: Shohan Khan · merqoonline@gmail.com',
+    '',
+  ];
+  return { filename: `MERQO-license-${safe}.txt`, text: lines.join('\n') };
+}
+
+function downloadLicenseText(licenseKey: string, p: Omit<LicensePayload, 'v'>): string {
+  const { filename, text } = licenseTextFile(licenseKey, p);
+  const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return filename;
+}
+
+/** Extract a MERQ1./legacy ZORV1. key from imported file text, if present. */
+function extractLicenseKeyFromText(text: string): string | null {
+  const m = text.match(/(?:MERQ1|ZORV1)\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/);
+  return m ? m[0] : null;
+}
+
 export default function App() {
   const { lang, setLang, t } = useLicenseI18n();
   const [tab, setTab] = useState<Tab>('generate');
@@ -384,7 +548,8 @@ export default function App() {
   // Inline validation (display + button state only; the main process still
   // validates everything authoritatively on submit).
   const deviceTrimmed = deviceId.trim();
-  const deviceLooksValid = deviceTrimmed.startsWith('ZDEV1.') && deviceTrimmed.length > 12;
+  const deviceLooksValid =
+    (deviceTrimmed.startsWith('MDEV1.') || deviceTrimmed.startsWith('ZDEV1.')) && deviceTrimmed.length > 12;
   const businessReady = businessName.trim() !== '' && ownerName.trim() !== '' && businessId.trim() !== '';
   const expiryReady =
     type === 'lifetime' || (expiresAt !== '' && new Date(`${expiresAt}T23:59:59`) > new Date());
@@ -415,8 +580,9 @@ export default function App() {
         <div className="brand">
           <Logo />
           <div>
-            <div className="brand-name">Zorvian</div>
-            <div className="brand-sub">{t('app.title')}</div>
+            <div className="brand-name">Merqo <strong>ES</strong></div>
+            <div className="brand-sub">{t('app.tagline')}</div>
+            <div className="brand-tool">{t('app.title')}</div>
           </div>
         </div>
 
@@ -505,7 +671,8 @@ export default function App() {
             </div>
           </div>
           <p>{t('side.neverDistribute')}</p>
-          <p className="foot-dim">Shohan Khan · helloiamshohan@gmail.com</p>
+          <p className="foot-dim">{t('app.productOf')}</p>
+          <p className="foot-dim">{t('app.ownerLine')}</p>
         </div>
       </aside>
 
@@ -564,7 +731,7 @@ export default function App() {
                     rows={3}
                     value={deviceId}
                     onChange={(e) => setDeviceId(e.target.value)}
-                    placeholder="ZDEV1.…"
+                    placeholder="MDEV1.…"
                     spellCheck={false}
                     aria-invalid={deviceTrimmed !== '' && !deviceLooksValid}
                   />
@@ -810,6 +977,18 @@ export default function App() {
                     </button>
                     <button
                       className="btn"
+                      onClick={() =>
+                        setNotice(
+                          t('gen.exportedTxt', {
+                            name: downloadLicenseText(generated.licenseKey, generated.payload),
+                          }),
+                        )
+                      }
+                    >
+                      <Download size={16} /> {t('gen.exportTxt')}
+                    </button>
+                    <button
+                      className="btn"
                       disabled={busy}
                       onClick={() =>
                         run(async () => {
@@ -821,7 +1000,7 @@ export default function App() {
                         })
                       }
                     >
-                      <Download size={16} /> {t('gen.exportFile')}
+                      <Download size={16} /> {t('gen.exportLegacy')}
                     </button>
                   </div>
                 </section>
@@ -952,15 +1131,40 @@ export default function App() {
                     rows={5}
                     value={validateKey}
                     onChange={(e) => setValidateKey(e.target.value)}
-                    placeholder="ZORV1.…"
+                    placeholder="MERQ1.…"
                     spellCheck={false}
-                    aria-invalid={validateKey.trim() !== '' && !validateKey.trim().startsWith('ZORV1.')}
+                    aria-invalid={validateKey.trim() !== '' && !(validateKey.trim().startsWith('MERQ1.') || validateKey.trim().startsWith('ZORV1.'))}
                   />
-                  {validateKey.trim() !== '' && !validateKey.trim().startsWith('ZORV1.') && (
+                  {validateKey.trim() !== '' && !(validateKey.trim().startsWith('MERQ1.') || validateKey.trim().startsWith('ZORV1.')) && (
                     <span className="field-help bad">
                       <AlertTriangle size={14} /> {t('val.keyBad')}
                     </span>
                   )}
+                </div>
+                <div className="field">
+                  <label className="btn file-import">
+                    <Upload size={16} /> {t('val.importFile')}
+                    <input
+                      type="file"
+                      accept=".txt,.merqlicense,.zorvlicense,.lic,text/plain"
+                      hidden
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = '';
+                        if (!file) return;
+                        const text = await file.text();
+                        const key = extractLicenseKeyFromText(text);
+                        if (key) {
+                          setValidateKey(key);
+                          setValidateResult(null);
+                          setNotice(t('val.imported', { name: file.name }));
+                        } else {
+                          setError(t('val.importBad', { name: file.name }));
+                        }
+                      }}
+                    />
+                  </label>
+                  <span className="field-help">{t('val.importHelp')}</span>
                 </div>
                 <div className="field">
                   <span className="field-label">
@@ -971,7 +1175,7 @@ export default function App() {
                     rows={2}
                     value={validateDevice}
                     onChange={(e) => setValidateDevice(e.target.value)}
-                    placeholder="ZDEV1.…"
+                    placeholder="MDEV1.…"
                     spellCheck={false}
                   />
                   <span className="field-help">{t('val.deviceHelp')}</span>
@@ -1219,14 +1423,12 @@ export default function App() {
                                     aria-label={t('hist.exportFor', { name: h.businessName })}
                                     disabled={busy}
                                     onClick={() =>
-                                      run(async () => {
-                                        const r = await invoke<{ cancelled: boolean; path?: string }>(
-                                          'license.export',
-                                          { licenseKey: h.licenseKey },
-                                        );
-                                        if (!r.cancelled) setNotice(t('gen.exportedTo', { path: r.path ?? '' }));
-                                      })
-                                    }
+                                        setNotice(
+                                          t('gen.exportedTxt', {
+                                            name: downloadLicenseText(h.licenseKey, h),
+                                          }),
+                                        )
+                                      }
                                   >
                                     <Download size={16} />
                                   </button>

@@ -1,10 +1,15 @@
 /*
- * Zorvian License Generator — premium vendor tool theme.
- * Deep-emerald sidebar + warm light content, gold accents (build/icon.svg).
- * Fully offline: system font stack only, no external assets.
+ * MERQO License Generator — premium vendor tool theme (light mode only;
+ * the OS dark appearance is intentionally not followed).
+ * Deep-emerald sidebar + ivory light content, gold accents, matching the
+ * official Ascending Ribbon mark (build/icon.svg). Typography: Source
+ * Serif 4 / Playfair Display for brand + headings, Hind Siliguri for
+ * Bengali, system sans for UI text — all bundled offline via @fontsource
+ * (imported in main.tsx), no CDN.
  */
 
 :root {
+  color-scheme: light;
   /* Brand */
   --emerald-950: #04241c;
   --emerald-900: #064e3b;
@@ -47,7 +52,7 @@
   /* EN mode: Segoe first for Latin, bundled Hind Siliguri (OFL-1.1,
      @fontsource, imported in main.tsx) second so Bengali glyphs use it
      even in English UI; Nirmala UI is fallback only. No CDN. */
-  font-family: "Segoe UI Variable Text", "Segoe UI", "Hind Siliguri",
+  font-family: "Source Serif 4", "Segoe UI Variable Text", "Segoe UI", "Hind Siliguri",
     "Nirmala UI", "Noto Sans Bengali", system-ui, -apple-system,
     "Helvetica Neue", Arial, sans-serif;
   font-size: 15px;
@@ -118,8 +123,9 @@ button {
 }
 
 .brand-name {
-  font-size: 23px;
-  font-weight: 700;
+  font-family: "Playfair Display", "Source Serif 4", Georgia, serif;
+  font-size: 24px;
+  font-weight: 500;
   letter-spacing: 0.2px;
   line-height: 1.1;
   color: #ffffff;
@@ -127,9 +133,10 @@ button {
 
 .brand-sub {
   margin-top: 2px;
-  font-size: 12.5px;
+  font-size: 11px;
   font-weight: 600;
-  letter-spacing: 1.6px;
+  letter-spacing: 1.1px;
+  white-space: nowrap;
   text-transform: uppercase;
   color: var(--gold-300);
 }
@@ -334,8 +341,9 @@ button {
 
 .page-head h1 {
   margin: 0 0 8px;
-  font-size: 29px;
-  font-weight: 750;
+  font-family: "Playfair Display", "Source Serif 4", Georgia, serif;
+  font-size: 30px;
+  font-weight: 700;
   letter-spacing: -0.3px;
   color: var(--emerald-950);
 }
@@ -370,7 +378,8 @@ button {
 
 .card h2 {
   margin: 0;
-  font-size: 16.5px;
+  font-family: "Source Serif 4", Georgia, serif;
+  font-size: 17.5px;
   font-weight: 700;
   color: var(--emerald-950);
 }
@@ -1921,7 +1930,7 @@ body.lang-bn .eyebrow { letter-spacing: normal; text-transform: none; }
 
 /* ------------------------------------------------------------------ */
 /* DA-051/052/053: help-card, required mark, scrollbars, BN reset,    */
-/* sidebar fit, dark theme                                             */
+/* sidebar fit (light mode only — no dark theme by design)            */
 /* ------------------------------------------------------------------ */
 
 .help-card {
@@ -2029,135 +2038,28 @@ body.lang-bn .sidebar-panel-title {
   text-transform: none;
 }
 
-/* DA-051: dark theme (follows the OS appearance; emerald/gold identity
-   kept, sidebar already deep emerald in both themes). */
-@media (prefers-color-scheme: dark) {
-  :root {
-    color-scheme: dark;
-    --bg: #0a1712;
-    --surface: #12241b;
-    --surface-soft: #162b20;
-    --ink: #e8f1ea;
-    --ink-soft: #c3d4c8;
-    --muted: #93aa9b;
-    --border: #24402f;
-    --border-strong: #33543f;
-    --field-bg: #0e2016;
-    --ok: #4ade80;
-    --ok-bg: #123324;
-    --ok-border: #1f5138;
-    --warn: #f6d365;
-    --warn-bg: #38300f;
-    --warn-border: #6b5a1e;
-    --danger: #f97066;
-    --danger-bg: #3a1712;
-    --danger-border: #6e2a20;
-    --gold-700: #e8b33c;
-    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px -18px rgba(0, 0, 0, 0.8);
-  }
-  body {
-    background: var(--bg);
-  }
-  .content {
-    background:
-      radial-gradient(900px 340px at 70% -120px, rgba(232, 179, 60, 0.07), transparent 65%),
-      var(--bg);
-  }
-  .page-head h1,
-  .card h2,
-  td strong,
-  .stat-value,
-  .recent-text strong {
-    color: #f2f7f3;
-  }
-  .card.highlight-card {
-    background: linear-gradient(180deg, #173325, var(--surface) 55%);
-  }
-  .issue-card,
-  .summary-card {
-    background: linear-gradient(180deg, #2b2712, var(--surface) 60%);
-    border-color: #57501f;
-  }
-  .help-card {
-    background: linear-gradient(180deg, var(--surface-soft), var(--surface) 55%);
-  }
-  input:focus,
-  select:focus,
-  textarea:focus {
-    background: #122a1d;
-  }
-  input::placeholder,
-  textarea::placeholder {
-    color: #6d8577;
-  }
-  code {
-    color: var(--gold-300);
-  }
-  .btn {
-    color: #eef5f0;
-  }
-  .btn.btn-danger:hover:not(:disabled) {
-    background: #4a1d15;
-  }
-  .alert.error,
-  .danger-head h3,
-  .checkbox.danger-check {
-    color: #fda29b;
-  }
-  .alert.success {
-    color: #d3f8df;
-  }
-  .alert.warn {
-    color: #f6d365;
-  }
-  .alert-link {
-    color: var(--gold-300);
-  }
-  .pill-ok {
-    color: #7ee2a8;
-  }
-  .pill-gold {
-    background: #38300f;
-    color: var(--gold-300);
-  }
-  .danger-zone {
-    background: linear-gradient(180deg, #2c130e, var(--surface) 55%);
-  }
-  tbody tr:hover {
-    background: #18301f;
-  }
-  .strength .bar {
-    background: #24402f;
-  }
-  .stepper li span {
-    background: #24402f;
-  }
-  .stepper li.current {
-    background: #38300f;
-    color: #f2f7f3;
-  }
-  .stepper li.done {
-    color: #7ee2a8;
-  }
-  .readiness li.done {
-    color: #7ee2a8;
-  }
-  .readiness li.done svg,
-  .step-head-text h2 svg,
-  .rail-head > svg,
-  .rail-link {
-    color: #4ade80;
-  }
-  .segment.active svg {
-    color: #4ade80;
-  }
-  .segment:hover {
-    border-color: var(--gold-500);
-  }
-  .icon-btn:hover:not(:disabled) {
-    color: #7ee2a8;
-  }
-  .password-toggle:hover {
-    color: #7ee2a8;
-  }
+/* MERQO lockup: tool name under the tagline, file-import button */
+.brand-tool {
+  margin-top: 3px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #c9ddd0;
+}
+.brand-name strong { font-weight: 800; }
+.file-import {
+  align-self: flex-start;
+  cursor: pointer;
+}
+body.lang-bn .brand-tool { letter-spacing: normal; }
+
+/* Keep the About/footer lines in view on 1000px-tall windows */
+@media (max-height: 1100px) {
+  .sidebar-panel { padding: 10px 14px; }
+  .glance-row { padding: 2px 0; }
+  .sidebar-steps { margin-top: 7px; padding-top: 7px; }
+  .sidebar-steps li { margin: 2px 0; }
+}
+@media (max-height: 1100px) {
+  /* Security reminders yield to the About/footer lines on short windows */
+  .sidebar-panel .sidebar-steps:last-child { display: none; }
 }

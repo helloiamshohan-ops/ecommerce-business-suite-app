@@ -1,6 +1,6 @@
-# User Guide — Zorvian Commerce Suite
+# User Guide — MERQO e-Commerce Suite
 
-Zorvian manages a Bangladesh e-commerce business end to end, fully offline:
+MERQO manages a Bangladesh e-commerce business end to end, fully offline:
 products, inventory, orders, customers, suppliers, purchases, couriers and
 COD, payments, expenses, income, accounting, returns, reports, staff and
 printing. Interface language is English; default currency is Bangladeshi
@@ -98,7 +98,7 @@ status and notes.
 The courier views show, per courier: parcels sent/delivered/pending/
 returned/failed, COD pending, receivables, payments received, charges, and
 settlement differences. When a courier pays you, record a **settlement**
-(amount, method, which shipments it covers). Zorvian shows expected vs
+(amount, method, which shipments it covers). MERQO shows expected vs
 received vs outstanding, so a short payment is visible immediately instead
 of being absorbed silently. Settlement history is kept.
 
@@ -108,7 +108,7 @@ Manual payment methods: Cash, Bank Transfer, bKash, Nagad, Rocket, other
 mobile banking, or your own custom methods. Supports full/partial advance,
 COD, partial collection, multiple payments per order, refunds and
 adjustments. Every payment is a transaction record against an account.
-Remember the distinction Zorvian enforces: order revenue, collected cash,
+Remember the distinction MERQO enforces: order revenue, collected cash,
 and courier receivables are three different things and are reported
 separately.
 

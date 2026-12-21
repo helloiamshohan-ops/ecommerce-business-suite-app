@@ -1,0 +1,35 @@
+/* Wave-2 pages: POS layout + tool grids. minmax(0,...) everywhere so
+   long Bengali labels/product names never push past the viewport. */
+.pos-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 400px);
+  gap: var(--section-gap, 16px);
+  align-items: start;
+}
+@media (max-width: 1100px) {
+  .pos-grid { grid-template-columns: minmax(0, 1fr); }
+}
+.pos-scan { font-size: 17px; padding: 12px 14px; width: 100%; }
+.pos-scan.miss { border-color: var(--danger); box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 22%, transparent); }
+.pos-cart-list { max-height: 46vh; overflow-y: auto; }
+.pos-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  gap: 10px; align-items: center;
+  padding: 9px 0; border-bottom: 1px solid var(--border);
+}
+.pos-line .nm { min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
+.pos-qty { display: inline-flex; align-items: center; gap: 6px; }
+.pos-qty input { width: 56px; text-align: center; }
+.pos-pay-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) 130px auto;
+  gap: 8px; align-items: end; margin-bottom: 8px;
+}
+.pos-total { font-size: 22px; font-weight: 800; }
+.wave2-scroll { max-height: 52vh; overflow-y: auto; }
+.wave2-tabs { flex-wrap: wrap; }
+.target-bar { height: 8px; border-radius: 99px; background: var(--border); overflow: hidden; min-width: 90px; }
+.target-bar > div { height: 100%; background: var(--accent, #0f766e); border-radius: 99px; }
+
+.pos-actions .btn { flex: 1 1 150px; white-space: normal; text-align: center;
+  justify-content: center; min-height: 44px; }

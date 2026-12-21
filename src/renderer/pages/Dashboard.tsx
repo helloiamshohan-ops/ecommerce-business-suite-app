@@ -1,21 +1,21 @@
-import { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle, ArrowRight, ArrowUpRight, Banknote, BarChart3, Bell, Boxes, CheckCircle2,
   ClipboardList, Clock, HandCoins, Package, PackageCheck, PackageX, Receipt, RotateCcw,
-  ShoppingBag, TrendingDown, TrendingUp, Truck, UserRound, Wallet,
+  CalendarClock, ScanBarcode, ShoppingBag, Target, TrendingDown, TrendingUp, Truck, UserRound, Wallet,
 } from 'lucide-react';
 import { call } from '../api';
-import { CountUp, Empty, ErrorBox, StatusBadge, useLoad } from '../components/ui';
+import { CountUp, Empty, ErrorBox, StatusBadge, useAction, useLoad, useUi } from '../components/ui';
+import { BusinessLogo } from '../components/brand';
 import { useApp } from '../context';
-import { enumLabel, formatDateBn, formatDateLang, notificationLabel, useI18n, type TranslationKey } from '../i18n';
-import { daysAgoISO, fmtMoney, fmtMoneyWhole, fmtNum, nameOf, todayISO, v } from '../utils';
+import { enumLabel, formatDateBn, formatDateLang, formatTimeLang, notificationLabel, useI18n, type TranslationKey } from '../i18n';
+import { asRows, daysAgoISO, fmtMoney, fmtMoneyWhole, fmtNum, nameOf, parseNum, todayISO, v } from '../utils';
 import type { Row } from '../types';
 
 const PRESETS: { key: string; labelKey: TranslationKey; from: () => string }[] = [
   { key: 'today', labelKey: 'common.today', from: () => todayISO() },
   { key: '7d', labelKey: 'common.last7Days', from: () => daysAgoISO(6) },
   { key: '30d', labelKey: 'common.last30Days', from: () => daysAgoISO(29) },
-  { key: 'year', labelKey: 'common.thisYear', from: () => `${new Date().getFullYear()}-01-01` },
   { key: 'custom', labelKey: 'common.customRange', from: () => daysAgoISO(29) },
 ];
 
@@ -66,7 +66,7 @@ function Chart({ series }: { series: Row[] }) {
           setHover(Math.max(0, Math.min(pts.length - 1, i)));
         }}>
         <defs>
-          <linearGradient id="zorvian-sales-fill" x1="0" y1="0" x2="0" y2="1">
+          <linearGradient id="merqo-sales-fill" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor="var(--accent)" stopOpacity="0.32" />
             <stop offset="100%" stopColor="var(--accent)" stopOpacity="0.02" />
           </linearGradient>
@@ -78,19 +78,19 @@ function Chart({ series }: { series: Row[] }) {
             <text x={padL - 7} y={y(max * f) + 4} fontSize="11" fill="var(--muted)" textAnchor="end">{fmtMoney(max * f)}</text>
           </g>
         ))}
-        <polygon points={`${x(0)},${base} ${line} ${x(pts.length - 1)},${base}`} fill="url(#zorvian-sales-fill)" />
+        <polygon points={`${x(0)},${base} ${line} ${x(pts.length - 1)},${base}`} fill="url(#merqo-sales-fill)" />
         <polyline points={line} fill="none" stroke="var(--accent)" strokeWidth="2.5"
           strokeLinejoin="round" strokeLinecap="round" />
         {coords.map(([cx, cy], i) => (
           <circle key={i} cx={cx} cy={cy} r={hover === i ? 5 : 2.6}
-            fill={hover === i ? 'var(--gold-500, #c9a227)' : 'var(--accent)'}
+            fill={hover === i ? 'var(--gold-500, #c98a1b)' : 'var(--accent)'}
             stroke="var(--surface)" strokeWidth={hover === i ? 2 : 0}>
             <title>{`${formatDateLang(lang, pts[i].label)} — ${fmtMoney(pts[i].value)}`}</title>
           </circle>
         ))}
         {hover !== null && (
           <line x1={x(hover)} x2={x(hover)} y1={top} y2={base}
-            stroke="var(--gold-500, #c9a227)" strokeWidth="1" strokeDasharray="3 4" />
+            stroke="var(--gold-500, #c98a1b)" strokeWidth="1" strokeDasharray="3 4" />
         )}
         <text x={padL} y={H - 8} fontSize="11" fill="var(--muted)">{formatDateLang(lang, pts[0].label)}</text>
         {pts.length > 2 && (
@@ -132,15 +132,147 @@ function SkeletonDashboard() {
   );
 }
 
+
+/** Memoised recent-activity row (hot list). */
+const ActivityRow = React.memo(function ActivityRow({ kind, title, at, amount }: {
+  kind: 'order' | 'tx'; title: string; at: string; amount: number;
+}) {
+  const { lang } = useI18n();
+  return (
+    <div className="list-row">
+      <span className="avatar">{kind === 'order' ? <ClipboardList size={15} /> : <Receipt size={15} />}</span>
+      <span className="grow">
+        <span className="list-title" title={title} style={{ display: 'block' }}>{title}</span>
+        <span className="list-sub" style={{ display: 'block' }}>{formatDateLang(lang, at)}</span>
+      </span>
+      <span className="money nowrap dash-amount"
+        style={{ color: amount < 0 ? 'var(--danger)' : undefined }}>{fmtMoney(amount)}</span>
+    </div>
+  );
+});
+
+/**
+ * Monthly sales goal. Target lives in settings
+ * (monthlySalesTargetPaisa, editable here + in Settings; read-only in
+ * demo). If an older core rejects the setting, the target is kept on
+ * this PC (localStorage) and the toast says so — never silently fake.
+ */
+function GoalWidget({ target, revenue, locked, onSaved }: {
+  target: number; revenue: number; locked: boolean; onSaved: () => void;
+}) {
+  const { t } = useI18n();
+  const { toast } = useUi();
+  const { run, busy } = useAction();
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState('');
+  const pctDone = target > 0 ? Math.min(100, (revenue / target) * 100) : 0;
+  const daysLeft = (() => {
+    const d = new Date();
+    return new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate() - d.getDate();
+  })();
+  async function save() {
+    const taka = parseNum(draft);
+    if (!(taka > 0)) { toast(t('dashboard.goalInvalid'), 'error'); return; }
+    const paisa = Math.round(taka * 100);
+    const ok = await run(async () => {
+      try {
+        await call('settings.update', { data: { monthlySalesTargetPaisa: paisa } });
+        try { localStorage.removeItem('merqo.monthlyTargetPaisa'); } catch { /* ignore */ }
+        toast(t('dashboard.goalSaved'));
+      } catch (e: any) {
+        if (!/monthlySalesTargetPaisa|not writable/i.test(String(e?.message ?? ''))) throw e;
+        try { localStorage.setItem('merqo.monthlyTargetPaisa', String(paisa)); } catch { /* ignore */ }
+        toast(t('dashboard.goalSavedDevice'));
+      }
+    });
+    if (ok) { setEditing(false); onSaved(); }
+  }
+  return (
+    <div className="card dash-card dash-goal">
+      <div className="card-head">
+        <h3 className="row grow"><Target size={17} /> {t('dashboard.monthlyGoal')}</h3>
+        {!editing && (
+          <button className="btn ghost sm" disabled={locked}
+            title={locked ? t('demo.disabled') : undefined}
+            onClick={() => { setDraft(target > 0 ? String(target / 100) : ''); setEditing(true); }}>
+            {target > 0 ? t('dashboard.goalEdit') : t('dashboard.goalSet')}</button>)}
+      </div>
+      {editing ? (
+        <div className="dash-goal-edit">
+          <label>{t('dashboard.goalTargetLabel')}</label>
+          <div className="row">
+            <input type="text" inputMode="decimal" className="num grow" autoFocus value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') save(); if (e.key === 'Escape') setEditing(false); }} />
+            <button className="btn primary sm" disabled={busy} onClick={save}>{t('common.save')}</button>
+            <button className="btn outline sm" onClick={() => setEditing(false)}>{t('common.cancel')}</button>
+          </div>
+        </div>
+      ) : target > 0 ? (
+        <>
+          <div className="dash-goal-figures">
+            <span className="dash-goal-revenue money">{fmtMoney(revenue)}</span>
+            <span className="muted small">{t('dashboard.goalOf', { target: fmtMoney(target) })}</span>
+            <span className="badge gold num">{pctDone.toFixed(pctDone >= 10 ? 0 : 1)}%</span>
+          </div>
+          <div className="progress gold dash-goal-bar" role="progressbar"
+            aria-valuenow={Math.round(pctDone)} aria-valuemin={0} aria-valuemax={100}
+            aria-label={t('dashboard.monthlyGoal')}>
+            <span style={{ width: `${pctDone}%` }} />
+          </div>
+          <div className="dash-goal-foot small muted">
+            <span>{revenue >= target
+              ? t('dashboard.goalReached')
+              : t('dashboard.goalRemaining', { amount: fmtMoney(target - revenue) })}</span>
+            <span className="grow" />
+            <span>{t('dashboard.goalDaysLeft', { count: daysLeft })}</span>
+          </div>
+        </>
+      ) : (
+        <div className="empty-state dash-empty">
+          <Target size={28} color="var(--gold-600)" />
+          <div>{t('dashboard.goalNoTarget')}</div>
+          {locked && <div className="small muted">{t('demo.disabled')}</div>}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function Dashboard() {
   const { t, lang } = useI18n();
-  const { status, nav, can, demo, readOnly, logoDataUrl } = useApp();
+  const { status, nav, can, demo, readOnly, logoDataUrl, me } = useApp();
   const locked = demo || readOnly;
-  const [preset, setPreset] = useState('30d');
-  const [from, setFrom] = useState(daysAgoISO(29));
+  // Default filter: Today (v0.3.0).
+  const [preset, setPreset] = useState('today');
+  const [from, setFrom] = useState(todayISO());
   const [to, setTo] = useState(todayISO());
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const id = setInterval(() => setNow(new Date()), 1000);
+    return () => clearInterval(id);
+  }, []);
   const { data, error, loading, reload } = useLoad<Row>(
     () => call('dashboard.summary', { from, to }), [from, to]);
+  // Widget data, all defensive: prefer fields the core may add to
+  // dashboard.summary (topProducts / lowStockItems / monthlyTargetPaisa /
+  // monthRevenuePaisa / courierCodRows); otherwise derive from existing
+  // endpoints. Every call is best-effort — a missing permission hides
+  // that widget's rows, never breaks the dashboard.
+  const monthFrom = `${todayISO().slice(0, 8)}01`;
+  const extras = useLoad<Row>(async () => {
+    const grab = (fn: () => Promise<any>) => fn().catch(() => null);
+    const [today, month, settings, products, top, cod] = await Promise.all([
+      grab(() => call('dashboard.summary', { from: todayISO(), to: todayISO() })),
+      grab(() => call('dashboard.summary', { from: monthFrom, to: todayISO() })),
+      grab(() => call('settings.get', {})),
+      grab(() => call('products.list', { limit: 300 })),
+      grab(() => call('reports.run', { name: 'sales-by-product', from, to })),
+      grab(() => call('reports.run', { name: 'courier-pending', from: daysAgoISO(365), to: todayISO() })),
+    ]);
+    return { today, month, settings, products: asRows(products),
+      top: asRows(top?.rows ?? top), cod: asRows(cod?.rows ?? cod) };
+  }, [from, to]);
 
   const kpis = useMemo(() => {
     if (!data) return [];
@@ -200,13 +332,59 @@ export default function Dashboard() {
   const series: Row[] = Array.isArray(data?.dailySeries) ? data.dailySeries : [];
   const seriesTotal = series.reduce((s, r) => s + (Number(v(r, 'salesPaisa', 'revenuePaisa', 'revenue', 'sales') ?? 0) || 0), 0);
   const seriesPeak = series.reduce((m, r) => Math.max(m, Number(v(r, 'salesPaisa', 'revenuePaisa', 'revenue', 'sales') ?? 0) || 0), 0);
-  const bizName = nameOf(status.business, t('about.yourBusiness'));
+  const bizName = demo ? t('demo.business') : nameOf(status.business, t('about.yourBusiness'));
+  const userName = demo ? t('demo.viewer') : nameOf(me, String(me.username ?? ''));
+  const hour = now.getHours();
+  const greeting = t(hour >= 5 && hour < 12 ? 'dashboard.greetingMorning'
+    : hour >= 12 && hour < 17 ? 'dashboard.greetingAfternoon'
+    : hour >= 17 && hour < 21 ? 'dashboard.greetingEvening' : 'dashboard.greetingNight');
+  // --- Widget derivations (defensive over core fields) ---
+  const ex = extras.data;
+  const todayData: Row | null = ex?.today ?? (preset === 'today' ? data : null);
+  const monthRevenue = Number(v(data, 'monthRevenuePaisa')
+    ?? v(ex?.month, 'totalRevenuePaisa', 'revenuePaisa') ?? 0) || 0;
+  const storedTarget = (() => {
+    try { return Number(localStorage.getItem('merqo.monthlyTargetPaisa')) || 0; } catch { return 0; }
+  })();
+  const goalTarget = Number(v(ex?.settings, 'monthlySalesTargetPaisa', 'monthlyTargetPaisa')
+    ?? v(data, 'monthlyTargetPaisa', 'monthlySalesTargetPaisa') ?? 0) || storedTarget;
+  const lowStockRows: Row[] = (Array.isArray(data?.lowStockItems) ? data.lowStockItems
+    : (ex?.products ?? []).filter((pr: Row) => {
+        const stock = Number(v(pr, 'currentStock', 'current_stock', 'stock') ?? 0);
+        const min = Number(v(pr, 'minStock', 'min_stock') ?? 0);
+        return stock <= min;
+      }).sort((a: Row, b: Row) =>
+        Number(v(a, 'currentStock', 'current_stock', 'stock') ?? 0)
+        - Number(v(b, 'currentStock', 'current_stock', 'stock') ?? 0))).slice(0, 6);
+  const topRows: Row[] = (Array.isArray(data?.topProducts) ? data.topProducts : (ex?.top ?? []))
+    .slice(0, 6);
+  const codRows: Row[] = (Array.isArray(data?.courierCodRows) ? data.courierCodRows : (ex?.cod ?? []))
+    .slice(0, 4);
+  const activity = useMemo(() => {
+    const orders = (data?.recentOrders ?? []).map((o: Row) => ({
+      kind: 'order' as const, at: String(v(o, 'createdAt', 'created_at', 'date') ?? ''),
+      title: `${orderCode(o)} · ${String(v(o, 'customerName', 'customer_name') ?? '—')}`,
+      amount: Number(v(o, 'totalPaisa', 'total_paisa', 'total') ?? 0) || 0, row: o,
+    }));
+    const txs = (data?.recentTransactions ?? []).map((tx: Row) => {
+      const rawDesc = String(v(tx, 'description', 'note')
+        ?? (v(tx, 'type') ? enumLabel(lang, v(tx, 'type')) : t('dashboard.transaction')));
+      return {
+        kind: 'tx' as const, at: String(v(tx, 'createdAt', 'created_at', 'date') ?? ''),
+        title: /^[a-z]+(_[a-z]+)+$/.test(rawDesc) ? enumLabel(lang, rawDesc) : rawDesc,
+        amount: Number(v(tx, 'amountPaisa', 'amount_paisa', 'amount') ?? 0) || 0, row: tx,
+      };
+    });
+    return [...orders, ...txs].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 8);
+  }, [data, lang, t]);
   const todayLabel = lang === 'bn'
     ? formatDateBn(new Date(), { weekday: true })
     : new Date().toLocaleDateString('en-GB',
       { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
   const quickActions = ([
+    { key: 'pos', module: 'orders', labelKey: 'nav.pos', icon: ScanBarcode },
     { key: 'orders', module: 'orders', labelKey: 'nav.orders', icon: ClipboardList },
+    { key: 'followups', module: 'orders', labelKey: 'nav.followups', icon: CalendarClock },
     { key: 'products', module: 'products', labelKey: 'nav.products', icon: Package },
     { key: 'inventory', module: 'inventory', labelKey: 'nav.inventory', icon: Boxes },
     { key: 'couriers', module: 'couriers', labelKey: 'nav.couriers', icon: Truck },
@@ -216,12 +394,17 @@ export default function Dashboard() {
 
   return (
     <div>
-      <div className="page-head">
-        {logoDataUrl && <img src={logoDataUrl} alt={t('dashboard.logoAlt', { name: bizName })} className="dashboard-logo" />}
+      <div className="page-head dash-head">
+        <BusinessLogo logo={logoDataUrl} name={bizName} size={58} className="dashboard-logo-tile" />
         <div className="grow">
           <div className="page-eyebrow">{t('dashboard.eyebrow')} · {todayLabel}{demo ? ` · ${t('demo.dashboardNote')}` : ''}</div>
-          <h1>{t('nav.dashboard')}</h1>
-          <p>{t('dashboard.liveFigures', { from: formatDateLang(lang, from), to: formatDateLang(lang, to) })}</p>
+          <h1 className="dash-greeting">{greeting}, {bizName}</h1>
+          <p>{t('dashboard.greetingSub', { business: bizName, user: userName })}
+            {' · '}{t('dashboard.liveFigures', { from: formatDateLang(lang, from), to: formatDateLang(lang, to) })}</p>
+        </div>
+        <div className="dash-clock" role="timer" aria-label={`${todayLabel} ${formatTimeLang(lang, now)}`}>
+          <span className="dash-clock-time num">{formatTimeLang(lang, now)}</span>
+          <span className="dash-clock-date">{todayLabel}</span>
         </div>
         <div className="filter-bar">
           <div className="tabs" role="tablist" aria-label={t('dashboard.dateRange')}>
@@ -248,6 +431,24 @@ export default function Dashboard() {
       {error && <ErrorBox msg={error} onRetry={reload} />}
       {data && (
         <div style={loading ? { opacity: 0.55, pointerEvents: 'none' } : undefined} aria-busy={loading}>
+          {todayData && (
+            <section className="card dash-snapshot" aria-label={t('dashboard.todaySnapshot')}>
+              <h3 className="dash-snapshot-title"><Clock size={16} /> {t('dashboard.todaySnapshot')}</h3>
+              <div className="dash-snapshot-grid">
+                {([
+                  [t('dashboard.totalRevenue'), fmtMoney(v(todayData, 'totalRevenuePaisa', 'revenuePaisa'))],
+                  [t('dashboard.totalOrders'), fmtNum(v(todayData, 'totalOrders'))],
+                  [t('dashboard.pendingOrders'), fmtNum(v(todayData, 'pendingOrders'))],
+                  [t('dashboard.deliveredOrders'), fmtNum(v(todayData, 'deliveredOrders'))],
+                  [t('dashboard.courierPending'), fmtMoney(v(todayData, 'courierPendingPaisa'))],
+                  [t('dashboard.netProfit'), fmtMoney(v(todayData, 'netProfitPaisa'))],
+                ] as [string, string][]).map(([label, value]) => (
+                  <div className="dash-snapshot-stat" key={label}>
+                    <span className="dash-snapshot-val money">{value}</span>
+                    <span className="dash-snapshot-lbl">{label}</span>
+                  </div>))}
+              </div>
+            </section>)}
           <div className="kpis kpis-5">{kpis.map((k) => (
             <div className="kpi" key={k.label}>
               <div className={`ic${k.tone ? ` ${k.tone}` : ''}`}><k.icon size={19} /></div>
@@ -263,7 +464,7 @@ export default function Dashboard() {
             <div className="quick-actions">
               <span className="section-title">{t('dashboard.quickActions')}</span>
               {quickActions.map((a) => (
-                <button key={a.key} className="btn outline" onClick={() => nav(a.key)}>
+                <button key={a.key} className="btn outline hover-lift" onClick={() => nav(a.key)}>
                   <a.icon size={15} /> {t(a.labelKey)} <ArrowUpRight size={14} />
                 </button>
               ))}
@@ -272,6 +473,76 @@ export default function Dashboard() {
                   <ClipboardList size={15} /> {t('orders.new')}</button>)}
             </div>
           )}
+
+
+          {(Number(data?.followupsDue ?? 0) > 0 || data?.topChannel) && (
+            <div className="banner" style={{ marginBottom: 'var(--section-gap)' }}>
+              {Number(data?.followupsDue ?? 0) > 0 && (
+                <button className="btn sm outline" onClick={() => nav('followups')}>
+                  <CalendarClock size={14} /> {t('dashboard.followupsDue',
+                    { count: fmtNum(data.followupsDue) })}
+                  {Number(data?.followupsOverdue ?? 0) > 0 &&
+                    ` (${t('dashboard.followupsOverdue',
+                      { count: fmtNum(data.followupsOverdue) })})`}
+                </button>)}
+              {data?.topChannel && <span className="chip">
+                {t('dashboard.topChannel', { channel: enumLabel(lang, data.topChannel) })}</span>}
+              <span className="grow" />
+              <button className="btn sm gold" onClick={() => nav('pos')}>
+                <ScanBarcode size={14} /> {t('nav.pos')}</button>
+            </div>)}
+
+          <div className="grid dash-grid-3 dash-row">
+            <GoalWidget target={goalTarget} revenue={monthRevenue} locked={locked}
+              onSaved={() => extras.reload()} />
+            <div className="card dash-card">
+              <div className="card-head">
+                <h3 className="row grow"><ClipboardList size={17} /> {t('dashboard.pendingActions')}</h3>
+                {(data.notifications?.length ?? 0) > 0 &&
+                  <span className="badge warn num">{fmtNum(data.notifications.length)}</span>}
+              </div>
+              {(data.notifications?.length ?? 0) === 0
+                ? <div className="empty-state dash-empty"><CheckCircle2 size={28} color="var(--accent)" />
+                    <div>{t('dashboard.noPending')}</div></div>
+                : <div className="dash-list">{data.notifications.slice(0, 6).map((n: any, i: number) => {
+                    const msg = notificationLabel(lang, n).replace(/\s*\(see [^)]*report\)/i, '');
+                    const dest = ({ low_stock: 'inventory', out_of_stock: 'inventory',
+                      pending_orders: 'orders', courier_pending: 'couriers',
+                      failed_delivery: 'returns', customer_due: 'customers',
+                      supplier_due: 'suppliers' } as Record<string, string>)[String(n?.type ?? '')];
+                    return (
+                      <button key={i} className="list-row dash-action-row" disabled={!dest}
+                        onClick={() => dest && nav(dest)}>
+                        <span className="grow"><span className="list-title" title={msg}
+                          style={{ display: 'block', whiteSpace: 'normal' }}>{msg}</span></span>
+                        {n?.count !== undefined && <span className="badge warn num">{fmtNum(n.count)}</span>}
+                        {dest && <ArrowRight size={14} />}
+                      </button>); })}</div>}
+            </div>
+            <div className="card dash-card">
+              <div className="card-head">
+                <h3 className="row grow"><Truck size={17} /> {t('dashboard.courierCod')}</h3>
+                {can('couriers') && (
+                  <button className="btn ghost sm" onClick={() => nav('couriers')}>
+                    {t('common.viewAll')} <ArrowRight size={14} /></button>)}
+              </div>
+              <div className="dash-cod-total money">
+                {fmtMoney(v(data, 'courierPendingPaisa', 'courierPending'))}</div>
+              <div className="small muted">{t('dashboard.codOutstanding')}</div>
+              {codRows.length > 0 && (
+                <div className="dash-list dash-cod-list">{codRows.map((r: Row, i: number) => (
+                  <div className="list-row" key={i}>
+                    <span className="grow">
+                      <span className="list-title" style={{ display: 'block' }}>
+                        {String(v(r, 'order_code', 'orderCode', 'code') ?? '—')}</span>
+                      <span className="list-sub" style={{ display: 'block' }}>
+                        {String(v(r, 'courier_name', 'courierName') ?? '')}</span>
+                    </span>
+                    <span className="money nowrap dash-amount">
+                      {fmtMoney(v(r, 'outstanding_paisa', 'outstandingPaisa', 'cod_amount_paisa'))}</span>
+                  </div>))}</div>)}
+            </div>
+          </div>
 
           <div className="grid cols2 dash-row">
             <div className="card chart-card dash-card">
@@ -336,6 +607,71 @@ export default function Dashboard() {
               <button className="btn outline sm dash-card-foot" onClick={() => nav('notifications')}>
                 {t('dashboard.viewAllNotifications')} <ArrowRight size={14} />
               </button>
+            </div>
+          </div>
+
+
+          <div className="grid dash-grid-3 dash-row">
+            <div className="card dash-card">
+              <div className="card-head">
+                <h3 className="row grow"><AlertTriangle size={17} /> {t('dashboard.lowStockTitle')}</h3>
+                {can('inventory') && (
+                  <button className="btn ghost sm" onClick={() => nav('inventory')}>
+                    {t('dashboard.openInventory')} <ArrowRight size={14} /></button>)}
+              </div>
+              {lowStockRows.length === 0
+                ? <div className="empty-state dash-empty"><CheckCircle2 size={28} color="var(--accent)" />
+                    <div>{t('dashboard.noLowStock')}</div></div>
+                : <div className="dash-list">{lowStockRows.map((pr: Row, i: number) => {
+                    const stock = Number(v(pr, 'currentStock', 'current_stock', 'stock') ?? 0);
+                    return (
+                      <div className="list-row" key={pr.id ?? i}>
+                        <span className="avatar"><Package size={15} /></span>
+                        <span className="grow">
+                          <span className="list-title" title={nameOf(pr)} style={{ display: 'block' }}>{nameOf(pr)}</span>
+                          <span className="list-sub" style={{ display: 'block' }}>
+                            {String(v(pr, 'sku') ?? '')}</span>
+                        </span>
+                        <span className={`badge num ${stock <= 0 ? 'danger' : 'warn'}`}>
+                          {t('dashboard.stockLeft', { count: fmtNum(stock) })}</span>
+                      </div>); })}</div>}
+            </div>
+            <div className="card dash-card">
+              <div className="card-head">
+                <h3 className="row grow"><TrendingUp size={17} /> {t('dashboard.topProducts')}</h3>
+                {can('reports') && (
+                  <button className="btn ghost sm" onClick={() => nav('reports')}>
+                    {t('common.viewAll')} <ArrowRight size={14} /></button>)}
+              </div>
+              {topRows.length === 0
+                ? <div className="empty-state dash-empty"><Empty msg={t('dashboard.noTopProducts')} /></div>
+                : <div className="dash-list">{topRows.map((r: Row, i: number) => {
+                    const rev = Number(v(r, 'revenue_paisa', 'revenuePaisa', 'revenue') ?? 0) || 0;
+                    const maxRev = Math.max(...topRows.map((x: Row) =>
+                      Number(v(x, 'revenue_paisa', 'revenuePaisa', 'revenue') ?? 0) || 0), 1);
+                    const name = String(v(r, 'product_name', 'productName', 'name') ?? '—');
+                    return (
+                      <div className="list-row dash-top-row" key={i}>
+                        <span className="dash-rank num">{fmtNum(i + 1)}</span>
+                        <span className="grow">
+                          <span className="list-title" title={name} style={{ display: 'block' }}>{name}</span>
+                          <span className="progress dash-top-bar" aria-hidden="true">
+                            <span style={{ width: `${Math.max(4, (rev / maxRev) * 100)}%` }} /></span>
+                          <span className="list-sub" style={{ display: 'block' }}>
+                            {t('dashboard.unitsSold', { count: fmtNum(v(r, 'qty_sold', 'qtySold', 'qty')) })}</span>
+                        </span>
+                        <span className="money nowrap dash-amount">{fmtMoney(rev)}</span>
+                      </div>); })}</div>}
+            </div>
+            <div className="card dash-card">
+              <div className="card-head">
+                <h3 className="row grow"><Clock size={17} /> {t('dashboard.recentActivity')}</h3>
+              </div>
+              {activity.length === 0
+                ? <div className="empty-state dash-empty"><Empty msg={t('dashboard.noTransactionsYet')} /></div>
+                : <div className="dash-list">{activity.map((a, i) => (
+                    <ActivityRow key={`${a.kind}-${i}`} kind={a.kind} title={a.title}
+                      at={a.at} amount={a.amount} />))}</div>}
             </div>
           </div>
 

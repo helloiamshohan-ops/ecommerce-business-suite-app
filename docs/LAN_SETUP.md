@@ -1,16 +1,16 @@
-# Multi-PC LAN Setup — Zorvian Commerce Suite
+# Multi-PC LAN Setup — MERQO e-Commerce Suite
 
-Zorvian can run on several PCs in one office/shop **without internet**: one
+MERQO can run on several PCs in one office/shop **without internet**: one
 PC is the **host** and owns the business database; the other PCs connect to
 it over the local network (LAN) as **clients**. Everyone works on the same
 live data — orders taken on one PC are visible on the others.
 
 ## How it works
 
-- The **host PC** runs Zorvian in host mode. It centrally manages the
+- The **host PC** runs MERQO in host mode. It centrally manages the
   database, user sessions, transactions and permissions through an embedded
   server in the app.
-- **Client PCs** run Zorvian in client mode and send every operation to the
+- **Client PCs** run MERQO in client mode and send every operation to the
   host. Clients do **not** keep their own copy of the business database, and
   never open the database file over a network share (that would risk
   corruption with simultaneous writers).
@@ -25,7 +25,7 @@ live data — orders taken on one PC are visible on the others.
 1. Choose the host PC: the most reliable, always-on machine (ideally wired
    by Ethernet, not Wi-Fi, and not a laptop that leaves the shop). If the
    host is off, clients cannot work — plan around that.
-2. Install Zorvian on every PC and activate each PC's license.
+2. Install MERQO on every PC and activate each PC's license.
 3. Decide where backups will live (external drive/pen drive) — backups are
    taken on/coordinated through the host.
 4. Make sure all PCs are on the same LAN (same router/switch) and can reach
@@ -39,15 +39,15 @@ On the host PC:
    business database on the host). **Enter real data only on the host**
    before clients join, or start fresh and let everyone work through the
    host from the beginning.
-2. Open the LAN/host settings in Zorvian and **start host mode**. Note the
+2. Open the LAN/host settings in MERQO and **start host mode**. Note the
    **host address and port** shown by the app (for example
    `http://192.168.1.10:47821` — 47821 is the default host port;
    use the exact address your app displays if you changed it).
 3. **Windows Firewall:** the first time host mode starts, Windows may ask
-   whether to allow Zorvian through the firewall. Allow it on **Private**
+   whether to allow MERQO through the firewall. Allow it on **Private**
    networks. If you dismissed the prompt, add an inbound rule manually:
    *Windows Security → Firewall & network protection → Allow an app through
-   firewall* → enable Zorvian for Private networks; or create an inbound
+   firewall* → enable MERQO for Private networks; or create an inbound
    TCP rule for the host port you configured. Do **not** expose the host
    port to the internet (no router port-forwarding) — LAN only.
 4. Give the host a stable address: reserve its IP in the router (DHCP
@@ -58,7 +58,7 @@ On the host PC:
 
 On each client PC:
 
-1. Launch Zorvian and choose client/connect mode.
+1. Launch MERQO and choose client/connect mode.
 2. Enter the host address (and port) exactly as shown on the host.
 3. Connect, then log in with a user account created on the host (create
    staff accounts and roles on the host first — see the
@@ -66,11 +66,15 @@ On each client PC:
 4. Confirm you can see the shared data (e.g. today's orders) and that your
    role permissions look right (financial modules hidden if not authorised).
 
-Connection status is shown in the app; if the connection drops, the client
-reports it clearly and can reconnect. Operations are transaction-safe:
-reconnecting or retrying must not create duplicate orders/payments — if you
-are ever unsure whether an entry saved, check the list/search before
-re-entering it.
+Connection status is shown in the app (connected/disconnected, host
+address, round-trip latency in ms, and the last error). If the connection
+drops, the client reports it clearly, retries once automatically, and
+keeps probing in the background with backoff — when the host returns, the
+client reconnects by itself (no re-login needed; sessions live on the
+host). Operations are transaction-safe: retries carry an idempotency key,
+so reconnecting or retrying must not create duplicate orders/payments —
+if you are ever unsure whether an entry saved, check the list/search
+before re-entering it.
 
 ## Daily operation notes
 
@@ -83,9 +87,21 @@ re-entering it.
   file by hand while the app is running.
 - Keep the host PC physically secure — it holds the entire business
   database. Use Windows user accounts/passwords and restrict who can use it.
-- Treat your LAN as trusted infrastructure: Zorvian's LAN mode is designed
+> ⚠️ **Plaintext HTTP warning:** LAN traffic between client and host is
+> **not encrypted** (there is no certificate authority on an offline shop
+> network). Anyone able to sniff your LAN could see session tokens and
+> business data. Run LAN mode **only on a trusted private network**:
+> strong WPA2/WPA3 Wi-Fi password, no guest network for the host, no
+> router port-forwarding, firewall rule limited to Private networks.
+> The app shows this warning in LAN settings/status as well.
+
+- Treat your LAN as trusted infrastructure: MERQO's LAN mode is designed
   for a private office network, not for exposure to the public internet.
   Keep the router admin password strong and don't port-forward the host.
+- Mixed versions during upgrade: a MERQO (v0.3.0+) client can connect to
+  a pre-rebrand host and vice versa (the internal protocol identifier is
+  unchanged), but upgrade all PCs to the same version as soon as
+  practical.
 
 ## Troubleshooting quick checks
 

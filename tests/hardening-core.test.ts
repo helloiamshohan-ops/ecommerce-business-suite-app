@@ -194,11 +194,12 @@ describe('scheduled automatic backup', () => {
       backupDir, autoBackup: true, autoBackupIntervalHours: 24, autoBackupKeep: 2 } });
 
     const files = fs.readdirSync(backupDir).sort();
-    const autos = files.filter((f) => f.startsWith('zorvian-auto-backup-'));
-    expect(autos).toHaveLength(2); // newest pre-existing + the one just created
+    const autos = files.filter((f) => /^(merqo|zorvian)-auto-backup-/.test(f));
+    expect(autos).toHaveLength(2); // newest legacy + the new merqo- one
+    expect(autos.some((f) => f.startsWith('merqo-auto-backup-'))).toBe(true);
     expect(files).toContain('zorvian-backup-manual.db'); // manual preserved
     expect(files).toContain('notes.txt'); // unrelated preserved
-    const created = autos.find((f) => !f.includes('old')) as string;
+    const created = autos.find((f) => f.startsWith('merqo-')) as string;
     expect(fs.statSync(path.join(backupDir, created)).size).toBeGreaterThan(0);
     const list = await call('backup.list', {});
     expect(list.some((b: any) => b.path.endsWith(created) && b.verified === 1)).toBe(true);

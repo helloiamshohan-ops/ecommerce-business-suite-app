@@ -12,9 +12,9 @@
     "package.json"
   ],
   "portable": {
-    "artifactName": "Zorvian-License-Generator-${version}.exe"
+    "artifactName": "MERQO-License-Generator-${version}.exe"
   },
-  "productName": "Zorvian License Generator",
+  "productName": "MERQO License Generator",
   "win": {
     "icon": "build/icon.ico",
     "target": [

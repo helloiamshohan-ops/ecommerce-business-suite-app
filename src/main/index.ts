@@ -23,6 +23,8 @@ function createService(): ZorvianService {
     // Demo data lives in its own database file (and, via the distinct
     // packaged app name, its own userData directory): the normal database
     // is never opened, seeded or reset by the demo.
+    // Database filenames are internal identifiers kept stable across the
+    // MERQO rebrand: renaming them would orphan existing customer data.
     dbPath: path.join(userData, IS_DEMO ? 'zorvian-demo.db' : 'zorvian.db'),
     dataDir: userData,
     version: app.getVersion(),
@@ -39,7 +41,7 @@ function createService(): ZorvianService {
 function createWindow(): void {
   mainWindow = new BrowserWindow({
     width: 1400, height: 900, minWidth: 1024, minHeight: 640,
-    title: IS_DEMO ? 'Zorvian Demo' : 'Zorvian Commerce Suite',
+    title: IS_DEMO ? 'MERQO Demo' : 'MERQO e-Commerce Suite',
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.js'),

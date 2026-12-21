@@ -118,6 +118,7 @@ export function Products() {
           { key: 'purchasePricePaisa', label: t('products.purchasePrice'), type: 'money', readKeys: ['purchasePricePaisa', 'purchase_price_paisa'] },
           { key: 'sellingPricePaisa', label: t('products.sellingPrice'), type: 'money', required: true, readKeys: ['sellingPricePaisa', 'selling_price_paisa'] },
           { key: 'wholesalePricePaisa', label: t('products.wholesalePrice'), type: 'money', readKeys: ['wholesalePricePaisa', 'wholesale_price_paisa'] },
+          { key: 'weightGrams', label: t('products.weightGrams'), type: 'number', readKeys: ['weightGrams', 'weight_grams'] },
           { key: 'retailPricePaisa', label: t('products.retailPrice'), type: 'money', readKeys: ['retailPricePaisa', 'retail_price_paisa'] },
           { key: 'currentStock', label: t('products.openingStock'), type: 'number', readKeys: ['currentStock', 'current_stock', 'stock'] },
           { key: 'minStock', label: t('products.minimumStockAlert'), type: 'number', readKeys: ['minStock', 'min_stock'] },

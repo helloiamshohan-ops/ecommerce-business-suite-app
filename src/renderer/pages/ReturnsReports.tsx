@@ -173,6 +173,9 @@ export const REPORTS: { name: string; labelKey: TranslationKey }[] = [
   { name: 'returns', labelKey: 'reports.return' },
   { name: 'refunds', labelKey: 'reports.refund' },
   { name: 'user-activity', labelKey: 'reports.userActivity' },
+  { name: 'sales-by-channel', labelKey: 'reports.salesByChannel' },
+  { name: 'staff-performance', labelKey: 'reports.staffPerformance' },
+  { name: 'high-return-customers', labelKey: 'reports.highReturnCustomers' },
 ];
 
 export function Reports() {
@@ -245,7 +248,7 @@ export function Reports() {
       th{background:#e6f4ee;color:#065f46}
       td.money,th.money{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
       tfoot td{font-weight:700;background:#fdf6e0}</style></head><body>
-      <h2>Zorvian Commerce Suite — ${esc(label)}</h2><p>${esc(formatDateLang(lang, from))} – ${esc(formatDateLang(lang, to))}</p>
+      <h2>MERQO e-Commerce Suite — ${esc(label)}</h2><p>${esc(formatDateLang(lang, from))} – ${esc(formatDateLang(lang, to))}</p>
       <table><thead><tr>${columns.map((c) => `<th class="${isMoneyCol(c) ? 'money' : ''}">${esc(columnLabel(lang, c))}</th>`).join('')}</tr></thead>
       <tbody>${rows.map((r) => `<tr>${columns.map((c) => `<td class="${isMoneyCol(c) ? 'money' : ''}">${esc(cellText(c, r[c]))}</td>`).join('')}</tr>`).join('')}</tbody>
       ${totals ? `<tfoot><tr>${columns.map((c, i) => `<td class="${isMoneyCol(c) ? 'money' : ''}">${

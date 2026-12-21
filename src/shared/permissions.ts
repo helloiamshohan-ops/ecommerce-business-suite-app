@@ -32,8 +32,8 @@ export const SEED_ROLES: { name: string; permissions: PermissionMap }[] = [
     users: FULL, settings: FULL }) },
   { name: 'Manager', permissions: perms({
     dashboard: V, orders: [...VCED, 'print', 'export', 'approve'], products: VCED,
-    inventory: [...VCE, 'approve'], customers: VCED, suppliers: VCE, purchases: [...VCE, 'approve'],
-    couriers: VCE, payments: VC, expenses: VC, income: V, accounting: V,
+    inventory: [...VCE, 'approve'], customers: [...VCED, 'approve'], suppliers: VCE, purchases: [...VCE, 'approve'],
+    couriers: VCE, payments: VC, expenses: VC, income: V, accounting: [...V, 'approve'],
     returns: [...VCE, 'approve'], reports: ['view', 'export'] }) },
   { name: 'Order Manager', permissions: perms({
     dashboard: V, orders: [...VCED, 'print', 'export'], products: V, inventory: V,

@@ -1,21 +1,39 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BadgeCheck, BarChart3, Bell, Boxes, Building2, ChevronRight, ClipboardList, Command, Copy, DatabaseBackup,
-  Eye, HandCoins, Info, KeyRound, Keyboard, LayoutDashboard, LogOut, Moon, Package, Plus, Printer, Receipt,
-  RotateCcw, Search, Settings as SettingsIcon, ShieldCheck, ShoppingBag, Sun, TrendingUp, Truck,
+  Eye, HandCoins, Info, KeyRound, Keyboard, LayoutDashboard, LogOut, Package, PanelLeftClose,
+  PanelLeftOpen, Plus, Printer, Receipt, RotateCcw, Search, Settings as SettingsIcon, ShieldCheck,
+  ShoppingBag, TrendingUp, Truck, Upload, ScanBarcode, CalendarClock,
+  ClipboardCheck, Wrench,
   UserRound, Users, Wallet, Landmark, WifiOff, X,
 } from 'lucide-react';
 import { call, getToken, setToken } from './api';
 import { Ctx } from './context';
-import { DensityToggle, ErrorBox, Field, Modal, SearchInput, Spinner, UiProvider, useAction, useUi } from './components/ui';
-import Dashboard from './pages/Dashboard';
-import Orders from './pages/Orders';
-import { Inventory, Products } from './pages/Catalog';
-import { Customers, Suppliers } from './pages/People';
-import { Couriers, Purchases } from './pages/Operations';
-import { Accounting, Expenses, Income, Payments } from './pages/Finance';
-import { Reports, Returns } from './pages/ReturnsReports';
-import { About, Notifications, Settings, Users as UsersPage } from './pages/Admin';
+import { DensityToggle, ErrorBox, Field, LoadingState, Modal, SearchInput, Spinner, UiProvider, useAction, useUi } from './components/ui';
+import { BusinessLogo, MerqoLockup, MerqoMark, businessInitials } from './components/brand';
+import { LanIndicator, useLanStatus } from './components/lan';
+const Dashboard = lazy(() => import('./pages/Dashboard'));
+const Orders = lazy(() => import('./pages/Orders'));
+const Products = lazy(() => import('./pages/Catalog').then((m) => ({ default: m.Products })));
+const Inventory = lazy(() => import('./pages/Catalog').then((m) => ({ default: m.Inventory })));
+const Customers = lazy(() => import('./pages/People').then((m) => ({ default: m.Customers })));
+const Suppliers = lazy(() => import('./pages/People').then((m) => ({ default: m.Suppliers })));
+const Purchases = lazy(() => import('./pages/Operations').then((m) => ({ default: m.Purchases })));
+const Couriers = lazy(() => import('./pages/Operations').then((m) => ({ default: m.Couriers })));
+const Payments = lazy(() => import('./pages/Finance').then((m) => ({ default: m.Payments })));
+const Expenses = lazy(() => import('./pages/Finance').then((m) => ({ default: m.Expenses })));
+const Income = lazy(() => import('./pages/Finance').then((m) => ({ default: m.Income })));
+const Accounting = lazy(() => import('./pages/Finance').then((m) => ({ default: m.Accounting })));
+const Returns = lazy(() => import('./pages/ReturnsReports').then((m) => ({ default: m.Returns })));
+const Reports = lazy(() => import('./pages/ReturnsReports').then((m) => ({ default: m.Reports })));
+const UsersPage = lazy(() => import('./pages/Admin').then((m) => ({ default: m.Users })));
+const Settings = lazy(() => import('./pages/Admin').then((m) => ({ default: m.Settings })));
+const Notifications = lazy(() => import('./pages/Admin').then((m) => ({ default: m.Notifications })));
+const About = lazy(() => import('./pages/Admin').then((m) => ({ default: m.About })));
+const Pos = lazy(() => import('./pages/Wave2').then((m) => ({ default: m.Pos })));
+const Followups = lazy(() => import('./pages/Wave2').then((m) => ({ default: m.Followups })));
+const DayEnd = lazy(() => import('./pages/Wave2').then((m) => ({ default: m.DayEnd })));
+const SalesTools = lazy(() => import('./pages/Wave2').then((m) => ({ default: m.SalesTools })));
 import type { Me, SystemStatus } from './types';
 import { asRows, canDo, fmtMoney, nameOf, normalizePhone, setFormatSettings, v } from './utils';
 import { LanguageSwitcher, enumLabel, translate, useI18n, type TranslationKey } from './i18n';
@@ -38,7 +56,9 @@ const NAV_GROUPS: {
   {
     groupKey: 'nav.group.sales',
     items: [
+      { key: 'pos', labelKey: 'nav.pos', icon: ScanBarcode, module: 'orders', page: Pos },
       { key: 'orders', labelKey: 'nav.orders', icon: ClipboardList, module: 'orders', page: Orders },
+      { key: 'followups', labelKey: 'nav.followups', icon: CalendarClock, module: 'orders', page: Followups },
       { key: 'returns', labelKey: 'nav.returns', icon: RotateCcw, module: 'returns', page: Returns },
       { key: 'customers', labelKey: 'nav.customers', icon: UserRound, module: 'customers', page: Customers },
     ],
@@ -59,6 +79,7 @@ const NAV_GROUPS: {
       { key: 'income', labelKey: 'nav.income', icon: TrendingUp, module: 'income', page: Income },
       { key: 'accounting', labelKey: 'nav.accounting', icon: Landmark, module: 'accounting', page: Accounting },
       { key: 'reports', labelKey: 'nav.reports', icon: BarChart3, module: 'reports', page: Reports },
+      { key: 'dayEnd', labelKey: 'nav.dayEnd', icon: ClipboardCheck, module: 'accounting', page: DayEnd },
     ],
   },
   {
@@ -73,6 +94,7 @@ const NAV_GROUPS: {
     items: [
       { key: 'users', labelKey: 'nav.users', icon: Users, module: 'users', page: UsersPage },
       { key: 'settings', labelKey: 'nav.settings', icon: SettingsIcon, module: 'settings', page: Settings },
+      { key: 'salesTools', labelKey: 'nav.salesTools', icon: Wrench, module: 'settings', page: SalesTools },
       { key: 'about', labelKey: 'nav.about', icon: Info, module: 'dashboard', page: About },
     ],
   },
@@ -92,68 +114,35 @@ const orderLabel = (o: Row) => {
 };
 
 /**
- * Brand mark: inline SVG identical to build/icon.svg (the EXE/taskbar icon) —
- * same 512 viewBox, emerald tile, sheen, hairline frames, split-ribbon gold Z
- * paths and gradient stops, so in-app and external identity match exactly.
- * Gradient ids are per-instance (useId) so multiple marks never collide.
- * Size: the .brand-mark box is sized by CSS (sidebar 44px / auth 54px /
- * compact 40px); pass `size` only for standalone use (loading screen).
- * A business logo replaces the mark when set.
+ * Sidebar top is BUSINESS-first (v0.3.0 swap): the shop's own logo (or
+ * initial tile) and name lead; MERQO branding lives in the sidebar
+ * footer (MerqoFooter) and About. MerqoMark geometry lives solely in
+ * components/brand.tsx so the owner's variant pick is a one-file swap.
  */
-export function BrandMark({ size, logo }: { size?: number; logo?: string | null }) {
-  const uid = useId().replace(/[^a-zA-Z0-9]/g, '');
-  const box = size ? { width: size, height: size } : undefined;
-  if (logo) return (
-    <div className="brand-mark has-logo" style={box} aria-hidden="true">
-      <img src={logo} alt="" className="brand-logo-img" />
-    </div>);
+function BusinessBrand({ logo, name, sub, collapsed }: {
+  logo?: string | null; name: string; sub?: string; collapsed?: boolean;
+}) {
   return (
-    <div className="brand-mark brand-mark-icon" aria-hidden="true" style={box}>
-      <svg viewBox="0 0 512 512" role="img" aria-label="Zorvian Commerce Suite"
-        style={{ width: '100%', height: '100%', display: 'block',
-          filter: 'drop-shadow(0 6px 14px rgba(0, 0, 0, 0.35))' }}>
-        <defs>
-          <linearGradient id={`${uid}-bg`} x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0" stopColor="#0E7A5C" />
-            <stop offset="0.45" stopColor="#065F46" />
-            <stop offset="0.78" stopColor="#04382A" />
-            <stop offset="1" stopColor="#02231A" />
-          </linearGradient>
-          <linearGradient id={`${uid}-goldTop`} x1="0" y1="0" x2="0.35" y2="1">
-            <stop offset="0" stopColor="#FFE9A8" />
-            <stop offset="0.45" stopColor="#F3C94E" />
-            <stop offset="1" stopColor="#D99A22" />
-          </linearGradient>
-          <linearGradient id={`${uid}-goldBottom`} x1="0" y1="0" x2="0.35" y2="1">
-            <stop offset="0" stopColor="#E8B33C" />
-            <stop offset="0.55" stopColor="#C98A1B" />
-            <stop offset="1" stopColor="#9A6508" />
-          </linearGradient>
-          <linearGradient id={`${uid}-sheen`} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0" stopColor="#FFFFFF" stopOpacity="0.18" />
-            <stop offset="0.42" stopColor="#FFFFFF" stopOpacity="0" />
-          </linearGradient>
-        </defs>
-        <rect x="16" y="16" width="480" height="480" rx="112" fill={`url(#${uid}-bg)`} />
-        <rect x="16" y="16" width="480" height="480" rx="112" fill={`url(#${uid}-sheen)`} />
-        <rect x="31" y="31" width="450" height="450" rx="98" fill="none"
-          stroke="#E8B33C" strokeOpacity="0.38" strokeWidth="3" />
-        <rect x="17.5" y="17.5" width="477" height="477" rx="110" fill="none"
-          stroke="#FFFFFF" strokeOpacity="0.14" strokeWidth="3" />
-        <path d="M150 128 H362 L384 150 V196 L319 246 H219 L284 196 H128 V150 Z"
-          fill={`url(#${uid}-goldTop)`} />
-        <path d="M293 266 L228 316 H384 V362 L362 384 H150 L128 362 V316 L193 266 Z"
-          fill={`url(#${uid}-goldBottom)`} />
-      </svg>
+    <div className="brand biz-brand" title={collapsed ? name : undefined}>
+      <BusinessLogo logo={logo} name={name} size={collapsed ? 40 : 46} />
+      {!collapsed && (
+        <div className="brand-text">
+          <b title={name}>{name}</b>
+          {sub && <span className="biz-brand-sub" title={sub}>{sub}</span>}
+        </div>)}
     </div>
   );
 }
 
-function Brand({ logo }: { logo?: string | null }) {
+function MerqoFooter({ version, collapsed }: { version?: string; collapsed?: boolean }) {
+  if (collapsed) return (
+    <div className="merqo-foot collapsed" title={`Merqo ES — MERQO E-COMMERCE SUITE${version ? ` ${version}` : ''}`}>
+      <MerqoMark size={34} />
+    </div>);
   return (
-    <div className="brand">
-      <BrandMark logo={logo} />
-      <div className="brand-text"><b>Zorvian</b><span>Commerce Suite</span></div>
+    <div className="merqo-foot">
+      <MerqoLockup size={40} dark
+        sub={`MERQO E-COMMERCE SUITE${version ? ` · ${version}` : ''}`} />
     </div>
   );
 }
@@ -167,26 +156,36 @@ export const logoFrom = (status: SystemStatus | null, settings?: Row | null): st
   return typeof cand === 'string' && cand.startsWith('data:image/') ? cand : null;
 };
 
-const initials = (name: string) =>
-  name.trim().split(/\s+/).slice(0, 2).map((w) => w[0]?.toUpperCase() ?? '').join('') || 'Z';
+const initials = businessInitials;
 
 /** Two-panel auth layout: emerald brand panel + form panel.
+    Business-first (v0.3.0): when the business is known (login /
+    activation after setup) its logo + name lead the panel and MERQO
+    sits in the panel footer; before setup the MERQO lockup leads.
     Collapses to a single column with a brand strip on narrow windows. */
-function AuthLayout({ wide, tagline, children, logo }: {
+function AuthLayout({ wide, tagline, children, logo, businessName }: {
   wide?: boolean;
   tagline: React.ReactNode;
   children: React.ReactNode;
   logo?: string | null;
+  businessName?: string | null;
 }) {
   const { t } = useI18n();
   return (
     <div className="auth">
       <div className={`auth-shell ${wide ? 'wide' : ''}`}>
         <aside className="auth-brand">
-          <div className="brand">
-            <BrandMark logo={logo} />
-            <div className="brand-text"><b>Zorvian</b><span>Commerce Suite</span></div>
-          </div>
+          {businessName ? (
+            <div className="brand biz-brand auth-biz-brand">
+              <BusinessLogo logo={logo} name={businessName} size={56} />
+              <div className="brand-text"><b title={businessName}>{businessName}</b>
+                <span className="biz-brand-sub">Merqo ES · MERQO E-COMMERCE SUITE</span></div>
+            </div>
+          ) : (
+            <div className="brand auth-merqo-brand">
+              <MerqoLockup size={60} dark />
+            </div>
+          )}
           <div className="auth-tagline">{tagline}</div>
           <ul className="auth-points">
             <li><span className="pt-ic"><WifiOff size={15} /></span>{t('auth.pointOffline')}</li>
@@ -194,7 +193,10 @@ function AuthLayout({ wide, tagline, children, logo }: {
             <li><span className="pt-ic"><Printer size={15} /></span>{t('auth.pointPrint')}</li>
             <li><span className="pt-ic"><DatabaseBackup size={15} /></span>{t('auth.pointData')}</li>
           </ul>
-          <div className="auth-foot">{t('auth.developedBy')}</div>
+          <div className="auth-foot">
+            <MerqoLockup size={34} dark />
+            <span className="auth-foot-product">{t('app.productOf')}</span>
+          </div>
         </aside>
         <section className="auth-form"><div className="auth-lang"><LanguageSwitcher /></div>{children}</section>
       </div>
@@ -202,13 +204,44 @@ function AuthLayout({ wide, tagline, children, logo }: {
   );
 }
 
+/** Extract a MERQ1./ZORV1. licence token from licence-file text
+ *  (plain .txt/.lic, or JSON with the key in any string value). */
+export function extractLicenseToken(text: string): string | null {
+  const m = text.match(/(?:MERQ1|ZORV1)\.[A-Za-z0-9_\-+/=.]+/);
+  return m ? m[0].replace(/[.]+$/, '') : null;
+}
+
 function Activation({ status, onDone }: { status: SystemStatus; onDone: () => void }) {
   const { t } = useI18n();
   const { toast } = useUi();
   const { run, busy } = useAction();
   const [licenseKey, setLicenseKey] = useState('');
+  const [fileError, setFileError] = useState('');
+  const [dragOver, setDragOver] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const bizName = status.business ? nameOf(status.business, '') : '';
+
+  async function loadFile(file: File | undefined) {
+    setFileError('');
+    if (!file) return;
+    if (!/\.(txt|lic|json)$/i.test(file.name)) {
+      setFileError(t('activation.unsupportedFile', { name: file.name })); return;
+    }
+    if (file.size > 256 * 1024) {
+      setFileError(t('activation.fileTooLarge', { name: file.name })); return;
+    }
+    try {
+      const text = await file.text();
+      const token = extractLicenseToken(text);
+      if (!token) { setFileError(t('activation.noTokenInFile', { name: file.name })); return; }
+      setLicenseKey(token);
+      toast(t('activation.fileLoaded', { name: file.name }));
+    } catch { setFileError(t('activation.fileReadError')); }
+  }
+
   return (
-    <AuthLayout logo={logoFrom(status)} tagline={<em>{t('auth.taglineActivation')}</em>}>
+    <AuthLayout logo={logoFrom(status)} businessName={bizName || null}
+      tagline={<em>{t('auth.taglineActivation')}</em>}>
       <div className="page-eyebrow">{t('activation.title')}</div>
       <h1>{t('activation.activate')}</h1>
       <p className="auth-sub">{t('auth.activationSub')}</p>
@@ -218,11 +251,29 @@ function Activation({ status, onDone }: { status: SystemStatus; onDone: () => vo
         <button className="btn outline device-id-copy" onClick={() => { navigator.clipboard?.writeText(status.deviceId); toast(t('auth.deviceIdCopied')); }}>
           <Copy size={15} /> {t('common.copy')}</button>
       </div>
+      <div className={`licence-drop${dragOver ? ' drag-over' : ''}`}
+        role="button" tabIndex={0} aria-label={t('activation.uploadTitle')}
+        onClick={() => fileRef.current?.click()}
+        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileRef.current?.click(); } }}
+        onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
+        onDragLeave={() => setDragOver(false)}
+        onDrop={(e) => { e.preventDefault(); setDragOver(false); loadFile(e.dataTransfer.files?.[0]); }}>
+        <span className="licence-drop-ic"><Upload size={20} /></span>
+        <span className="grow">
+          <b>{dragOver ? t('activation.dropHere') : t('activation.uploadTitle')}</b>
+          <span className="licence-drop-hint">{t('activation.uploadHint')}</span>
+        </span>
+        <span className="btn outline sm">{t('activation.chooseFile')}</span>
+        <input ref={fileRef} type="file" accept=".txt,.lic,.json,text/plain,application/json"
+          style={{ position: 'absolute', width: 1, height: 1, opacity: 0 }} tabIndex={-1}
+          aria-hidden="true" onChange={(e) => { loadFile(e.target.files?.[0]); e.target.value = ''; }} />
+      </div>
+      {fileError && <div className="error-box" role="alert" style={{ marginBottom: 14 }}>{fileError}</div>}
+      <div className="auth-or"><span>{t('activation.orPaste')}</span></div>
       <Field label={t('auth.licenceKey')} hint={t('auth.licenceKeyHint')}>
-        <textarea value={licenseKey} placeholder="ZORV1.…" spellCheck={false} autoComplete="off"
+        <textarea value={licenseKey} placeholder="MERQ1.…" spellCheck={false} autoComplete="off"
           autoCapitalize="off" onChange={(e) => setLicenseKey(e.target.value)} />
       </Field>
-      {!licenseKey.trim() && <p className="auth-hint">{t('auth.licenceKeyHint')}</p>}
       <button className="btn primary"
         disabled={busy || !licenseKey.trim()}
         title={!licenseKey.trim() ? t('auth.licenceKeyHint') : undefined}
@@ -233,6 +284,7 @@ function Activation({ status, onDone }: { status: SystemStatus; onDone: () => vo
         <KeyRound size={17} /> {t('auth.activateLicence')}</button>
       <p className="auth-note"><ShieldCheck size={15} />
         <span>{t('auth.activationOffline')}</span></p>
+      <p className="auth-note"><span>{t('app.support')}: <a href="mailto:merqoonline@gmail.com">merqoonline@gmail.com</a></span></p>
     </AuthLayout>
   );
 }
@@ -301,7 +353,7 @@ function Login({ status, onDone }: { status: SystemStatus; onDone: () => void })
     onDone();
   }, t('app.signedIn'));
   return (
-    <AuthLayout logo={logoFrom(status)} tagline={<em>{t('auth.taglineLogin')}</em>}>
+    <AuthLayout logo={logoFrom(status)} businessName={nameOf(status.business, '') || null} tagline={<em>{t('auth.taglineLogin')}</em>}>
       <div className="page-eyebrow">{t('auth.signIn')}</div>
       <h1>{nameOf(status.business, t('auth.welcomeBack'))}</h1>
       <p className="auth-sub">{t('auth.signInSub')}</p>
@@ -393,6 +445,7 @@ function CommandPalette({ items, query, setQuery, searching, onClose }: {
 
 const SHORTCUTS: [string, TranslationKey][] = [
   ['Ctrl + K', 'shortcut.palette'],
+  ['Ctrl + B', 'shortcut.toggleSidebar'],
   ['Ctrl + N', 'shortcut.newOrder'],
   ['/', 'shortcut.focusSearch'],
   ['?', 'shortcut.help'],
@@ -402,9 +455,16 @@ const SHORTCUTS: [string, TranslationKey][] = [
   ['Alt + C', 'shortcut.goCustomers'],
   ['Alt + R', 'shortcut.goReports'],
   ['Alt + S', 'shortcut.goSettings'],
+  ['Alt + Q', 'shortcut.goPos'],
   ['Esc', 'shortcut.close'],
   ['↑ ↓ + Enter', 'shortcut.paletteNav'],
 ];
+
+// Motion preference (per PC): applied before first paint of the shell.
+try {
+  if (localStorage.getItem('merqo.motion') === 'off')
+    document.documentElement.dataset.motion = 'off';
+} catch { /* storage unavailable */ }
 
 function Shell() {
   const { t, lang, setLang } = useI18n();
@@ -412,7 +472,13 @@ function Shell() {
   const [statusError, setStatusError] = useState<string | null>(null);
   const [me, setMe] = useState<Me | null>(null);
   const [page, setPage] = useState('dashboard');
-  const [theme, setTheme] = useState(() => localStorage.getItem('zorvian.theme') || 'light');
+  // Collapsible icon-rail sidebar, persisted per PC.
+  const [collapsed, setCollapsed] = useState(() => {
+    try { return localStorage.getItem('merqo.sidebarCollapsed') === '1'; } catch { return false; }
+  });
+  useEffect(() => {
+    try { localStorage.setItem('merqo.sidebarCollapsed', collapsed ? '1' : '0'); } catch { /* ignore */ }
+  }, [collapsed]);
   const [globalSearch, setGlobalSearch] = useState('');
   // DA-029: only an *applied* search filters page lists. Typing in the
   // topbar/palette must not silently filter the page underneath; applying
@@ -434,11 +500,13 @@ function Shell() {
   const readOnly = Boolean(status?.readOnly || status?.demo);
   const locked = demo || readOnly;
   const logoDataUrl = logoOverride !== undefined ? logoOverride : logoFrom(status);
+  const lan = useLanStatus(Boolean(me));
 
+  // Light-only (v0.3.0): force light + migrate any stored dark pref.
   useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    localStorage.setItem('zorvian.theme', theme);
-  }, [theme]);
+    document.documentElement.dataset.theme = 'light';
+    try { localStorage.setItem('zorvian.theme', 'light'); } catch { /* ignore */ }
+  }, []);
   useEffect(() => {
     document.documentElement.dataset.density =
       localStorage.getItem('zorvian.density') === 'compact' ? 'compact' : 'comfortable';
@@ -495,6 +563,9 @@ function Shell() {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault(); setPaletteQuery(''); setPaletteOpen(true); return;
       }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') {
+        e.preventDefault(); setCollapsed((c) => !c); return;
+      }
       if (!me) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'n') {
         e.preventDefault();
@@ -505,7 +576,7 @@ function Shell() {
       if (e.key === '?') { e.preventDefault(); setHelpOpen(true); }
       else if (e.key === '/') { e.preventDefault(); searchRef.current?.focus(); searchRef.current?.select(); }
       else if (e.altKey) {
-        const dest: Record<string, string> = { d: 'dashboard', o: 'orders', p: 'products', c: 'customers', r: 'reports', s: 'settings' };
+        const dest: Record<string, string> = { d: 'dashboard', o: 'orders', p: 'products', c: 'customers', r: 'reports', s: 'settings', q: 'pos' };
         const key = dest[e.key.toLowerCase()];
         if (key) { e.preventDefault(); setPage(key); }
       }
@@ -562,7 +633,7 @@ function Shell() {
   if (!status) return (
     <div className="auth">
       <div className="auth-loading">
-        <BrandMark size={56} />
+        <MerqoMark size={56} />
         <Spinner />
       </div>
     </div>);
@@ -576,7 +647,7 @@ function Shell() {
   const active = visibleNav.find((n) => n.key === page) ?? visibleNav[0] ?? NAV[0];
   const ActivePage = active.page;
   const modeLabel = demo ? t('demo.badge') : enumLabel(lang, status.mode);
-  const businessName = nameOf(status.business, demo ? t('demo.business') : 'Zorvian');
+  const businessName = demo ? t('demo.business') : nameOf(status.business, t('about.yourBusiness'));
   const userName = demo ? t('demo.viewer') : nameOf(me, String(me.username ?? t('users.user')));
   const roleName = demo ? t('demo.viewOnly') : v(me, 'roleName') ?? (typeof me.role === 'string' ? me.role : nameOf(me.role, ''));
 
@@ -618,50 +689,62 @@ function Shell() {
 
   return (
     <Ctx.Provider value={ctx}>
-      <div className="shell">
-        <aside className="sidebar">
-          <Brand logo={logoDataUrl} />
-          {demo
+      <div className={`shell${collapsed ? ' sidebar-collapsed' : ''}`}>
+        <aside className={`sidebar${collapsed ? ' collapsed' : ''}`}>
+          <BusinessBrand logo={logoDataUrl} name={businessName} collapsed={collapsed}
+            sub={demo ? `${t('demo.badge')} · ${t('demo.viewOnly')}` : userName} />
+          {!collapsed && (demo
             ? <span className="side-chip demo-chip"><Eye size={13} /> {t('demo.badge')} · {t('demo.viewOnly')}</span>
-            : <span className="side-chip"><BadgeCheck size={13} /> {t('demo.licensedOffline')}</span>}
+            : <span className="side-chip"><BadgeCheck size={13} /> {t('demo.licensedOffline')}</span>)}
           <nav className="nav" aria-label={t('app.mainNav')}>
             {NAV_GROUPS.map((g) => {
               const items = g.items.filter((n) => can(n.module, 'view'));
               if (!items.length) return null;
               return (
                 <div key={g.groupKey} style={{ display: 'contents' }}>
-                  <div className="nav-group">{t(g.groupKey)}</div>
+                  {!collapsed && <div className="nav-group">{t(g.groupKey)}</div>}
+                  {collapsed && <div className="nav-group-sep" aria-hidden="true" />}
                   {items.map((n) => (
                     <button key={n.key} className={active.key === n.key ? 'active' : ''}
-                      onClick={() => setPage(n.key)} title={t(n.labelKey)}
+                      onClick={() => setPage(n.key)}
+                      title={collapsed ? `${t(n.labelKey)} · ${t(g.groupKey)}` : t(n.labelKey)}
+                      aria-label={t(n.labelKey)}
                       aria-current={active.key === n.key ? 'page' : undefined}>
                       <span className="nav-ic"><n.icon size={17} /></span>
-                      <span className="lbl">{t(n.labelKey)}</span>
+                      {!collapsed && <span className="lbl">{t(n.labelKey)}</span>}
+                      {collapsed && <span className="nav-tooltip" role="tooltip">{t(n.labelKey)}</span>}
                     </button>
                   ))}
                 </div>
               );
             })}
           </nav>
-          <div className="side-density"><DensityToggle /></div>
+          {!collapsed && <div className="side-density"><DensityToggle /></div>}
           <div className="side-card">
-            <div className="side-biz">
-              {logoDataUrl
-                ? <span className="avatar gold has-logo"><img src={logoDataUrl} alt="" className="brand-logo-img" /></span>
-                : <span className="avatar gold">{initials(businessName)}</span>}
-              <div className="side-biz-text grow">
-                <b title={businessName}>{businessName}</b>
-                <span title={`${userName}${roleName ? ` · ${roleName}` : ''}`}>
-                  {userName}{roleName ? ` · ${roleName}` : ''}</span>
-              </div>
-            </div>
+            {!collapsed && (
+              <div className="side-biz">
+                <span className="avatar gold">{demo ? <Eye size={15} /> : initials(userName)}</span>
+                <div className="side-biz-text grow">
+                  <b title={userName}>{userName}</b>
+                  <span title={roleName}>{roleName}</span>
+                </div>
+              </div>)}
             <div className="side-meta">
               <span className="pill-dot" />
-              {!demo && <span>{t('demo.modeSuffix', { mode: modeLabel })}</span>}
-              <span className="grow" />
-              <span>Zorvian {status.version ?? ''}</span>
+              {!collapsed && !demo && <span>{t('demo.modeSuffix', { mode: modeLabel })}</span>}
+              {!collapsed && demo && <span>{t('demo.mode')}</span>}
             </div>
+            <button className="side-collapse-btn"
+              onClick={() => setCollapsed((c) => !c)}
+              title={`${collapsed ? t('nav.expand') : t('nav.collapse')} (Ctrl+B)`}
+              aria-label={collapsed ? t('nav.expand') : t('nav.collapse')}
+              aria-expanded={!collapsed}>
+              {collapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
+              {!collapsed && <span>{t('nav.collapse')}</span>}
+              {!collapsed && <span className="kbd side-kbd">Ctrl+B</span>}
+            </button>
           </div>
+          <MerqoFooter version={status.version} collapsed={collapsed} />
         </aside>
         <div className="main">
           <header className="topbar">
@@ -724,16 +807,11 @@ function Shell() {
               onClick={() => { setPaletteQuery(''); setPaletteOpen(true); }}><Command size={17} /></button>
             <button className="icon-btn topbar-btn topbar-shortcuts-btn" title={`${t('app.shortcuts')} (?)`} aria-label={t('app.shortcuts')}
               onClick={() => setHelpOpen(true)}><Keyboard size={17} /></button>
-            {!demo && (<>
-              <span className={`badge topbar-mode-badge ${status.mode === 'standalone' ? 'info' : 'ok'}`}>
-                <span className="pill-dot" />{modeLabel}
-              </span>
-              <span className="badge gold topbar-licensed-badge"><BadgeCheck size={13} /> {t('demo.licensed')}</span>
-            </>)}
-            <button className="icon-btn topbar-btn" title={theme === 'dark' ? t('app.theme.light') : t('app.theme.dark')}
-              aria-label={theme === 'dark' ? t('app.theme.switchToLight') : t('app.theme.switchToDark')}
-              onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>
-              {theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}</button>
+            {!demo && <LanIndicator lan={lan ?? { mode: status.mode, hostUrl: status.hostUrl,
+              latencyMs: status.latencyMs ?? null, host: status.lanHost ?? null,
+              lastError: status.lanLastError ?? null }} />}
+            {!demo && (
+              <span className="badge gold topbar-licensed-badge"><BadgeCheck size={13} /> {t('demo.licensed')}</span>)}
             <div className="user-chip"
               title={`${userName}${roleName ? ` · ${roleName}` : ''}`}>
               <span className="avatar">{demo ? <Eye size={15} /> : initials(userName)}</span>
@@ -762,7 +840,9 @@ function Shell() {
           )}
           <main className="content">
             <div className="page-enter" key={active.key}>
-              <ActivePage />
+              <Suspense fallback={<LoadingState />}>
+                <ActivePage />
+              </Suspense>
             </div>
           </main>
         </div>

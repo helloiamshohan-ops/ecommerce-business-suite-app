@@ -1,6 +1,6 @@
-# Zorvian — internal build contract (all contributors follow this)
+# MERQO — internal build contract (all contributors follow this)
 
-Product: **Zorvian Commerce Suite** by Shohan Khan <helloiamshohan@gmail.com>.
+Product: **MERQO e-Commerce Suite** by Shohan Khan <merqoonline@gmail.com>.
 Offline Windows desktop app for Bangladesh e-commerce. English UI, BDT (৳).
 Money is stored and computed as **integer paisa** everywhere in DB/services; UI converts to taka.
 No paid services, no external APIs. No placeholder buttons, no fake stats.

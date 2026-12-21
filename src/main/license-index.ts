@@ -1,5 +1,5 @@
 /**
- * Zorvian License Generator — standalone Electron main process.
+ * MERQO License Generator — standalone Electron main process.
  *
  * This app is for the vendor (Shohan Khan) ONLY and must never be shipped to
  * customers. It holds the Ed25519 private signing key, encrypted at rest with
@@ -18,6 +18,7 @@ import {
   generateKeyPair,
   generateLicense,
   parseLicense,
+  extractLicenseKey,
   publicKeyFromPrivate,
   verifyLicense,
   type EncryptedPrivateKey,
@@ -25,10 +26,15 @@ import {
 } from './licensing';
 import { parseDeviceId } from './fingerprint';
 
-const APP_NAME = 'Zorvian License Generator';
+const APP_NAME = 'MERQO License Generator';
+// Internal identifier kept stable across the rebrand: app.setName() feeds
+// the userData path, and renaming it would orphan the owner's encrypted
+// signing-key store. Window title/dialogs show APP_NAME (MERQO).
+const LEGACY_APP_NAME = 'Zorvian License Generator';
 
 // ---------------------------------------------------------------------------
-// Storage (userData/zorvian-license-generator/)
+// Storage (userData/zorvian-license-generator/ — internal path kept stable
+// across the rebrand so the owner's key store/history survive the upgrade)
 // ---------------------------------------------------------------------------
 interface KeyFile {
   format: 'zorvian-license-generator-key';
@@ -165,7 +171,7 @@ const handlers: Record<string, Handler> = {
     }
     const result = await dialog.showOpenDialog({
       title: 'Import encrypted signing key',
-      filters: [{ name: 'Zorvian key file', extensions: ['json'] }],
+      filters: [{ name: 'MERQO key file', extensions: ['json'] }],
       properties: ['openFile'],
     });
     if (result.canceled || result.filePaths.length === 0) return { cancelled: true };
@@ -196,8 +202,8 @@ const handlers: Record<string, Handler> = {
     if (!keyFile) throw new Error('No signing key exists yet.');
     const result = await dialog.showSaveDialog({
       title: 'Export encrypted signing key (keep this file private)',
-      defaultPath: 'zorvian-signing-key.encrypted.json',
-      filters: [{ name: 'Zorvian key file', extensions: ['json'] }],
+      defaultPath: 'merqo-signing-key.encrypted.json',
+      filters: [{ name: 'MERQO key file', extensions: ['json'] }],
     });
     if (result.canceled || !result.filePath) return { cancelled: true };
     fs.writeFileSync(result.filePath, JSON.stringify(keyFile, null, 2), 'utf8');
@@ -209,7 +215,7 @@ const handlers: Record<string, Handler> = {
     if (!status.publicKeyPem) throw new Error('No public key available yet.');
     const result = await dialog.showSaveDialog({
       title: 'Export public key PEM',
-      defaultPath: 'zorvian-license-public-key.pem',
+      defaultPath: 'merqo-license-public-key.pem',
       filters: [{ name: 'PEM public key', extensions: ['pem'] }],
     });
     if (result.canceled || !result.filePath) return { cancelled: true };
@@ -225,7 +231,7 @@ const handlers: Record<string, Handler> = {
     const device = parseDeviceId(deviceInput);
     if (!device) {
       throw new Error(
-        'Device ID is not recognised. Paste the full ZDEV1.… token (or 64-character fingerprint) shown by the customer app — a short grouped display ID is not enough.',
+        'Device ID is not recognised. Paste the full MDEV1.… token (legacy ZDEV1.… also works, or a 64-character fingerprint) shown by the customer app — a short grouped display ID is not enough.',
       );
     }
     const type = params.type === 'term' ? 'term' : 'lifetime';
@@ -260,11 +266,13 @@ const handlers: Record<string, Handler> = {
   },
 
   'license.validate': (params) => {
-    const key = str(params, 'licenseKey');
+    // Accept a pasted key OR whole license-file content (.lic/.json text).
+    const rawKey = str(params, 'licenseKey');
+    const key = extractLicenseKey(rawKey) ?? rawKey;
     const deviceInput = str(params, 'deviceId');
     const device = deviceInput ? parseDeviceId(deviceInput) : null;
     if (deviceInput && !device) {
-      throw new Error('Device ID is not recognised (expected ZDEV1.… token or 64-character fingerprint).');
+      throw new Error('Device ID is not recognised (expected MDEV1.… / legacy ZDEV1.… token or 64-character fingerprint).');
     }
     const publicKeyPem = keyStatus().publicKeyPem ?? undefined;
     const result = verifyLicense(
@@ -290,14 +298,15 @@ const handlers: Record<string, Handler> = {
   },
 
   'license.export': async (params) => {
-    const licenseKey = str(params, 'licenseKey');
+    const rawKey = str(params, 'licenseKey');
+    const licenseKey = extractLicenseKey(rawKey) ?? rawKey;
     if (!licenseKey) throw new Error('No license key to export.');
     const { payload } = parseLicense(licenseKey);
     const safeName = payload.businessName.replace(/[^\w-]+/g, '_').slice(0, 40) || 'business';
     const result = await dialog.showSaveDialog({
       title: 'Export license file',
-      defaultPath: `${safeName}.zorvlicense`,
-      filters: [{ name: 'Zorvian license', extensions: ['zorvlicense'] }],
+      defaultPath: `${safeName}.merqlicense`,
+      filters: [{ name: 'MERQO license', extensions: ['merqlicense', 'lic', 'zorvlicense'] }],
     });
     if (result.canceled || !result.filePath) return { cancelled: true };
     fs.writeFileSync(result.filePath, `${licenseKey}\n`, 'utf8');
@@ -356,7 +365,7 @@ function createWindow(): void {
   }
 }
 
-app.setName(APP_NAME);
+app.setName(LEGACY_APP_NAME);
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();

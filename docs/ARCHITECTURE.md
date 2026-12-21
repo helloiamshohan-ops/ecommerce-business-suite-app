@@ -1,6 +1,6 @@
-# Architecture — Zorvian Commerce Suite
+# Architecture — MERQO e-Commerce Suite
 
-Zorvian is an offline-first Windows desktop application for Bangladesh
+MERQO is an offline-first Windows desktop application for Bangladesh
 e-commerce businesses. This document describes how it is put together and the
 rules that keep its data and money correct. The internal build contract
 (`docs/CONTRACT.md`) is the authoritative interface specification for
@@ -145,23 +145,35 @@ them, never from hardcoded figures.
 
 ## Printing
 
-The main process renders print HTML (`print.render`) for four document
+The main process renders print HTML (`print.render`) for five document
 kinds — **thermal 58 mm**, **thermal 80 mm**, **A4 courier delivery slip**,
-**A4 customer invoice/memo** — and the renderer shows a preview before
-printing. Business branding (name, logo, header/footer, contact details,
-return policy), font size, alignment, margins and paper size are
-configurable in Settings. Thermal labels include order/tracking IDs,
-customer name/phone/address, courier, COD collection amount, advance,
-delivery charge, instructions, and a barcode/QR code. Layouts are designed
-against physical label/paper dimensions, not just screen preview; see the
-printing notes in [USER_GUIDE.md](USER_GUIDE.md) and
+**A4 customer invoice/memo**, **A4 barcode label sheet** — and the
+renderer shows a preview before printing. Geometry is exact: thermal
+`@page` width equals the paper (58/80 mm, 297 mm roll definition, body
+height auto) with content fixed to the printable width (48/72 mm)
+centred at margin 0; A4 is explicit 210×297 mm with 12 mm margins
+(compact invoice / barcode sheet 10 mm). Business branding (name, logo,
+header/footer, contact details, return policy), font size, alignment and
+margins are configurable in Settings; without an uploaded logo the
+owner-selected MERQO Variant 3 "Ascending Ribbon" mark prints (gradient
+segments on A4, solid grayscale on thermal) with the "Merqo ES" lockup
+fallback, and the footer carries "A Product Of MERQO Online." Fonts:
+Hind Siliguri (body, embedded subsets) + Source Serif 4 (headings,
+embedded when bundled, serif-stack fallback). The plain-text Tracking ID
+is the primary identifier (large/bold, barcode secondary): new orders
+carry `MRQ-xxxxx-c` internal IDs, legacy `ZRV-…` IDs remain valid and
+search-normalised across prefixes. Signature areas keep 20 mm clear
+signing space above the line on A4 (18 mm compact, 14 mm thermal),
+`break-inside: avoid`, kept on the same page as the totals. Layouts are
+designed against physical label/paper dimensions, not just screen
+preview; see the printing notes in [USER_GUIDE.md](USER_GUIDE.md) and
 [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
 
 ## LAN multi-PC architecture
 
 ```
         ┌──────────────────── Host PC ────────────────────┐
-        │ Zorvian (host mode)                              │
+        │ MERQO (host mode)                              │
         │  ├─ Service layer (auth, permissions, accounting)│
         │  ├─ SQLite database (single writer)              │
         │  └─ Embedded HTTP server  POST /rpc              │
@@ -180,8 +192,16 @@ printing notes in [USER_GUIDE.md](USER_GUIDE.md) and
   authenticate with their own user account, and are subject to the same
   role permissions as local users.
 - Transaction safety and idempotency guard against duplicate submissions on
-  reconnect. If the host is offline, clients fail gracefully with a clear
+  reconnect (one automatic retry reuses the same idempotency key).
+  `lan.status` reports `{connected, latencyMs, host, lastError,
+  trustedNetworkWarning, …}`; clients probe `/health` in the background
+  with capped backoff and reconnect automatically when the host returns.
+  If the host is offline, clients fail gracefully with a clear
   connection error instead of corrupting or silently caching data.
+- **Transport is plaintext HTTP** (no TLS on an offline LAN): trusted
+  private network only — see the warning in [LAN_SETUP.md](LAN_SETUP.md).
+  The health endpoint's internal `app` protocol identifier is unchanged
+  across the rebrand so mixed-version PCs can still join one host.
 - Backups in a LAN setup are coordinated through the host. Setup guide:
   [LAN_SETUP.md](LAN_SETUP.md).
 
@@ -216,7 +236,8 @@ Two applications, one asymmetric keypair:
 License payload (JSON): `{v, licenseId, businessId, businessName, ownerName,
 deviceFingerprint, type: lifetime|term, issuedAt, expiresAt}`. The payload is
 signed over its canonical JSON form; the key format is
-`ZORV1.<base64url(payload)>.<base64url(signature)>`. Base64 here is only an
+`MERQ1.<base64url(payload)>.<base64url(signature)>` (legacy `ZORV1.`
+keys verify identically). Base64 here is only an
 encoding — security comes from the signature, not obfuscation. Tampering,
 device mismatch, wrong business identity and unsupported license versions
 are all detected at activation and on startup.
@@ -254,12 +275,41 @@ for long operations, and report aggregation in SQL keep the UI responsive on
 realistic business datasets (tens of thousands of orders/products). Errors
 surface to the user; data is never silently dropped.
 
+Schema v5 (v0.3.0) is a purely additive index migration (EXPLAIN-driven):
+orders by created/status+created/date+status/delivered range, stock
+aggregate, covering shipment COD indexes, ledger/payments recency,
+returns/order-items/audit lookups. Dashboard/report delivered-date
+filters use index-friendly `delivered_at >= from AND delivered_at <
+dayAfter(to)` ranges instead of `date(delivered_at) BETWEEN …`.
+Measured (20-run means, dev VM; see Track 1 report): demo dataset
+(63 orders) dashboard ≈1.8 ms, orders list ≈2.3 ms; synthetic 5,000
+orders dashboard 20.5 → ≈17–19 ms, orders list 9.9 → ≈6.4 ms, tracking
+search 16.8 → ≈6.5 ms (prefix-indexed), phone search ≈9.5 ms
+(substring scan, inherent).
+
+## Rebrand compatibility (v0.3.0, Zorvian → MERQO)
+
+User-visible strings, new license keys (`MERQ1.`), device tokens
+(`MDEV1.`), internal tracking IDs (`MRQ-…`), backup filenames
+(`merqo-*.db`) and export pack names (`merqo-export-pack-<date>`) use
+MERQO. Everything an existing install depends on is deliberately kept
+stable: appId/userData, database filenames (`zorvian.db`,
+`zorvian-demo.db`), fingerprint hash salts, encrypted-key file format
+tags, demo flag/env names, the LAN health protocol identifier, and the
+internal `ZorvianService` class name. Legacy `ZORV1.` licenses,
+`ZDEV1.` device tokens, `ZRV-…` tracking IDs (search-normalised) and
+`zorvian-*.db` backups all remain valid. Schema is at v5 (additive
+indexes only; existing tracking IDs are never rewritten). License
+activation also accepts whole license-file content via
+`license.parseFile` / `system.activate {content}` (plain text, `.lic`,
+labelled, wrapped, or JSON), extracting the key in core.
+
 ## Known limitations (honest list)
 
 - Builds are **unsigned** (no code-signing certificate); Windows
   SmartScreen may warn on first run.
-- The name "Zorvian" is provisional pending formal trademark/domain
-  clearance ([BRANDING.md](BRANDING.md)).
+- Formal trademark/domain clearance for the MERQO name is still the
+  owner's responsibility before commercial sale ([BRANDING.md](BRANDING.md)).
 - Hardware fingerprinting cannot survive every hardware change; motherboard
   replacement may need owner reactivation.
 - LAN mode depends on the host PC being on; there is no cloud failover

@@ -391,7 +391,9 @@ describe('demo database lifecycle', () => {
     svc = makeDemo();
     expect(sqlOne('SELECT COUNT(*) AS n FROM products').n).toBe(24);
     expect((await call('system.status')).demo).toBe(true);
-  });
+    // Two full reseeds (incl. scrypt user hashing) exceed the 5s default
+    // under parallel test load.
+  }, 30000);
 
   it('never touches the normal database file', async () => {
     const normalPath = path.join(dir, 'zorvian.db');

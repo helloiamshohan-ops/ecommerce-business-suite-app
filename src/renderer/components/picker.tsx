@@ -4,6 +4,7 @@ import { call } from '../api';
 import type { Row } from '../types';
 import { asRows, nameOf, v } from '../utils';
 import { useI18n } from '../i18n';
+import { PortalMenu } from './menu';
 import './tables.css';
 
 /**
@@ -32,7 +33,6 @@ export function EntityPicker({ entity, value, onChange, placeholder, emptyLabel,
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [selectedLabel, setSelectedLabel] = useState('');
-  const [dropUp, setDropUp] = useState(false);
   const labelCache = useRef<{ value: string; label: string }>({ value: '', label: '' });
   const [highlight, setHighlight] = useState(-1);
   const boxRef = useRef<HTMLDivElement>(null);
@@ -71,22 +71,6 @@ export function EntityPicker({ entity, value, onChange, placeholder, emptyLabel,
     }, 220);
     return () => clearTimeout(timer);
   }, [open, query, entity, t]);
-
-  useEffect(() => {
-    if (!open) return;
-    const h = (e: MouseEvent) => {
-      if (boxRef.current && !boxRef.current.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener('mousedown', h);
-    return () => document.removeEventListener('mousedown', h);
-  }, [open]);
-
-  useEffect(() => {
-    if (!open || !boxRef.current) return;
-    const rect = boxRef.current.getBoundingClientRect();
-    const menuH = Math.min(320, window.innerHeight * 0.52);
-    setDropUp(window.innerHeight - rect.bottom < menuH + 12 && rect.top > menuH + 12);
-  }, [open]);
 
   useEffect(() => {
     if (highlight < 0) return;
@@ -135,8 +119,9 @@ export function EntityPicker({ entity, value, onChange, placeholder, emptyLabel,
         <ChevronDown size={15} className="picker-chev"
           style={open ? { transform: 'rotate(180deg)' } : undefined} aria-hidden />
       </div>
-      {open && !disabled && (
-        <div className={`picker-menu scroll-area${dropUp ? ' drop-up' : ''}`} role="listbox" ref={menuRef}>
+      <PortalMenu anchorRef={boxRef} open={open && !disabled} onClose={() => setOpen(false)}
+        align="start" matchAnchorWidth menuRef={menuRef}
+        className="picker-menu scroll-area" ariaLabel={placeholder ?? t('common.search')}>
           <button type="button" className="picker-item muted-item"
             onMouseDown={(e) => { e.preventDefault(); pick(null); }}>
             <span className="grow">{emptyLabel ?? t('common.unassigned')}</span>
@@ -174,7 +159,7 @@ export function EntityPicker({ entity, value, onChange, placeholder, emptyLabel,
             <div className="picker-note small muted">
               {t('common.resultsBrowse', { count: rows.length })}
             </div>)}
-        </div>)}
+      </PortalMenu>
     </div>
   );
 }

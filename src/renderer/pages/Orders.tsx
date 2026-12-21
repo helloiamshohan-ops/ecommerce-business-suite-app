@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Copy, Download, Eye, Pencil, Plus, Printer, ShoppingBag, Ban, X } from 'lucide-react';
+import { Copy, Download, Eye, PackageCheck, Pencil, Plus, Printer, ShoppingBag, Ban, X } from 'lucide-react';
 import { ApiError, call } from '../api';
 import { DensityToggle, Empty, ErrorBox, Field, Modal, PageHead, SearchInput, SkeletonRows, Spinner, StatusBadge, focusFirstError, useAction, useLoad, useUi } from '../components/ui';
 import { EntityPicker } from '../components/picker';
+import { PortalMenu } from '../components/menu';
 import { useApp } from '../context';
 import { enumLabel, formatDateLang, formatDateTimeLang, statusLabel, useI18n, type TranslationKey } from '../i18n';
 import { METHOD_VALUES, MethodBadge, canonicalMethod, methodLabel } from './Finance';
-import { ORDER_STATUSES, type Row } from '../types';
+import { ORDER_CHANNELS, ORDER_STATUSES, type Row } from '../types';
+import { CopyMessageButton, PrintModal, RiskBadge, channelLabelKey } from './Wave2';
 import { asRows, downloadText, fmtMoney, fmtNum, nameOf, normalizePhone, parseQty, toPaisa, toTaka, v } from '../utils';
 import '../components/tables.css';
 
@@ -16,6 +18,32 @@ const PRINT_KINDS: { kind: string; labelKey: TranslationKey }[] = [
   { kind: 'a4-slip', labelKey: 'print.a4Slip' },
   { kind: 'a4-invoice', labelKey: 'print.a4Invoice' },
 ];
+
+/**
+ * Row print menu via PortalMenu (v0.3.0): rendered in a body portal
+ * with fixed positioning, so the orders table's overflow can never
+ * clip it; flips above near the viewport bottom, clamps horizontally,
+ * closes on outside click / Escape, arrow-key navigable.
+ */
+function PrintMenuButton({ onPick }: { onPick: (kind: string) => void }) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  const btnRef = useRef<HTMLButtonElement>(null);
+  return (
+    <>
+      <button ref={btnRef} className="btn sm outline" title={t('orders.printTitle')}
+        aria-haspopup="menu" aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}><Printer size={15} /> {t('common.print')}</button>
+      <PortalMenu anchorRef={btnRef} open={open} onClose={() => setOpen(false)}
+        className="print-menu" ariaLabel={t('orders.printTitle')}>
+        {PRINT_KINDS.map((p) => (
+          <button key={p.kind} role="menuitem"
+            onClick={() => { setOpen(false); onPick(p.kind); }}>
+            <Printer size={15} /> {t(p.labelKey)}</button>))}
+      </PortalMenu>
+    </>
+  );
+}
 
 interface Line { productId: string; qty: string; unitPrice: string; discount: string }
 /** Human order code (ORD-xxxxx). The API row field is `code`
@@ -65,7 +93,24 @@ function OrderForm({ initial, onClose, onSaved }: { initial?: Row | null; onClos
     courierId: String(v(initial, 'courierId', 'courier_id') ?? ''),
     trackingId: String(v(initial, 'trackingId', 'tracking_id') ?? ''),
     notes: String(v(initial, 'notes') ?? ''),
+    channel: String(v(initial, 'channel') ?? 'facebook'),
+    tags: Array.isArray(initial?.tags) ? initial.tags.join(', ') : '',
+    assignedUserId: String(v(initial, 'assignedUserId', 'assigned_user_id') ?? ''),
+    deliveryZoneId: String(v(initial, 'deliveryZoneId', 'delivery_zone_id') ?? ''),
+    couponCode: String(v(initial, 'couponCode', 'coupon_code') ?? ''),
   });
+  const [customerCategory, setCustomerCategory] = useState('regular');
+  const [risk, setRisk] = useState<Row | null>(null);
+  const [overrideReason, setOverrideReason] = useState('');
+  const [overrideNeeded, setOverrideNeeded] = useState('');
+  const [zoneHint, setZoneHint] = useState('');
+  const [deliveryManual, setDeliveryManual] = useState(Boolean(initial?.id));
+  const zones = useLoad(() => call('deliveryZones.list', { limit: 100 })
+    .catch(() => ({ rows: [] })), []);
+  const users = useLoad(() => call('users.list', { limit: 100 })
+    .catch(() => []), []);
+  const zoneRows = asRows(zones.data);
+  const userRows = asRows(users.data);
   const [lines, setLines] = useState<Line[]>(() => {
     const items = initial?.items;
     if (Array.isArray(items) && items.length) return items.map((i: Row) => ({
@@ -102,15 +147,51 @@ function OrderForm({ initial, onClose, onSaved }: { initial?: Row | null; onClos
   const setLine = (i: number, patch: Partial<Line>) =>
     setLines((ls) => ls.map((l, j) => (j === i ? { ...l, ...patch } : l)));
   const pickProduct = (i: number, productId: string, p: Row | null) => {
-    setLine(i, { productId, unitPrice: p ? String(toTaka(v(p, 'sellingPricePaisa', 'selling_price_paisa', 'retailPricePaisa'))) : lines[i].unitPrice });
+    const wholesale = Number(v(p, 'wholesalePricePaisa', 'wholesale_price_paisa') ?? 0);
+    const price = customerCategory === 'wholesale' && wholesale > 0
+      ? wholesale
+      : Number(v(p, 'sellingPricePaisa', 'selling_price_paisa') ?? 0) ||
+        Number(v(p, 'retailPricePaisa', 'retail_price_paisa') ?? 0);
+    setLine(i, { productId, unitPrice: p ? String(toTaka(price)) : lines[i].unitPrice });
   };
   const pickCustomer = (customerId: string, c: Row | null) => {
+    setCustomerCategory(String(v(c, 'category') ?? 'regular').toLowerCase());
     setF((s) => ({ ...s, customerId,
       customerName: c ? nameOf(c, s.customerName) : s.customerName,
       phone: c ? String(v(c, 'phone') ?? s.phone) : s.phone,
       altPhone: c ? String(v(c, 'altPhone', 'alt_phone') ?? s.altPhone) : s.altPhone,
       address: c ? String(v(c, 'address') ?? s.address) : s.address }));
   };
+
+  useEffect(() => {
+    const phone = normalizePhone(f.phone);
+    if (!f.customerId && phone.length < 11) { setRisk(null); return; }
+    const id = setTimeout(() => {
+      call('customers.risk', { customerId: f.customerId || undefined,
+        phone: phone || undefined })
+        .then(setRisk).catch(() => setRisk(null));
+    }, 400);
+    return () => clearTimeout(id);
+  }, [f.customerId, f.phone]);
+  useEffect(() => {
+    if (!f.deliveryZoneId || deliveryManual || editing) { setZoneHint(''); return; }
+    const merchandise = lines.reduce((sum, l) =>
+      sum + toPaisa(l.unitPrice) * (parseQty(l.qty) || 0) - toPaisa(l.discount), 0);
+    const id = setTimeout(() => {
+      call('deliveryZones.quote', { zoneId: f.deliveryZoneId,
+        merchandisePaisa: Math.max(0, merchandise),
+        items: lines.filter((l) => l.productId)
+          .map((l) => ({ productId: l.productId, qty: parseQty(l.qty) || 1 })) })
+        .then((q: Row) => {
+          setF((s) => ({ ...s, deliveryCharge: String(toTaka(q.chargePaisa)) }));
+          setZoneHint(q.freeDelivery ? t('orders.zoneFreeHint')
+            : q.amountToFreePaisa > 0
+              ? t('orders.zoneToFree', { amount: fmtMoney(q.amountToFreePaisa) }) : '');
+        }).catch(() => setZoneHint(''));
+    }, 350);
+    return () => clearTimeout(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [f.deliveryZoneId, deliveryManual, lines]);
 
   async function submit(allowDuplicate = false) {
     const e: Record<string, string> = {};
@@ -128,6 +209,12 @@ function OrderForm({ initial, onClose, onSaved }: { initial?: Row | null; onClos
       paymentMethod: f.paymentMethod, courierId: f.courierId || null,
       trackingId: f.trackingId || null, notes: f.notes, address: f.address,
       phone: normalizePhone(f.phone), altPhone: normalizePhone(f.altPhone), allowDuplicate,
+      channel: f.channel,
+      tags: f.tags.split(',').map((x) => x.trim()).filter(Boolean),
+      assignedUserId: f.assignedUserId || null,
+      deliveryZoneId: f.deliveryZoneId || null,
+      couponCode: editing ? undefined : (f.couponCode.trim() || undefined),
+      creditOverrideReason: overrideReason || undefined,
     };
     if (f.customerId) payload.customerId = f.customerId;
     else payload.customer = { name: f.customerName, phone: normalizePhone(f.phone), altPhone: normalizePhone(f.altPhone), address: f.address };
@@ -148,6 +235,8 @@ function OrderForm({ initial, onClose, onSaved }: { initial?: Row | null; onClos
           submit(true);
         return;
       }
+      if (['CREDIT_LIMIT_WARNING', 'CREDIT_LIMIT_BLOCKED', 'CUSTOMER_BLACKLISTED']
+        .includes(String(err?.code ?? ''))) setOverrideNeeded(err.message);
       toast(err?.message || t('orders.couldNotSave'), 'error');
     }
   }
@@ -196,6 +285,23 @@ function OrderForm({ initial, onClose, onSaved }: { initial?: Row | null; onClos
         <Field label={t('common.altPhone')}>
           <input value={f.altPhone} inputMode="tel" onChange={(e) => setF({ ...f, altPhone: e.target.value })} /></Field>
       </div>
+      {risk && (risk.orders > 0 || risk.level !== 'low') && (
+        <div className="banner warn" style={{ marginTop: 12 }} role="note">
+          <RiskBadge risk={risk} />
+          <span className="grow">{t('orders.riskSummary', {
+            orders: risk.orders, returned: risk.returned, pct: risk.returnPct })}
+            {customerCategory === 'wholesale' ? ` · ${t('orders.wholesalePricing')}` : ''}</span>
+        </div>)}
+      {overrideNeeded && (
+        <div className="banner danger" style={{ marginTop: 12 }} role="alert">
+          <span className="grow">{overrideNeeded}</span>
+        </div>)}
+      {overrideNeeded && (
+        <div style={{ marginTop: 10 }}>
+          <Field label={t('orders.overrideReason')} required>
+            <input value={overrideReason} placeholder={t('orders.overrideReasonPh')}
+              onChange={(e) => setOverrideReason(e.target.value)} /></Field>
+        </div>)}
       <div style={{ marginTop: 12 }}>
         <Field label={t('orders.deliveryAddress')}>
           <textarea value={f.address} onChange={(e) => setF({ ...f, address: e.target.value })} /></Field>
@@ -227,8 +333,30 @@ function OrderForm({ initial, onClose, onSaved }: { initial?: Row | null; onClos
         <Plus size={14} /> {t('common.addItem', { item: t('products.product') })}</button>
       <h3 className="section-title" style={{ marginTop: 20 }}>{t('orders.deliveryAndPayment')}</h3>
       <div className="grid cols3 form-grid">
+        <Field label={t('orders.channel')}><select value={f.channel}
+          onChange={(e) => setF({ ...f, channel: e.target.value })}>
+          {ORDER_CHANNELS.map((c) => <option key={c} value={c}>{t(channelLabelKey(c))}</option>)}</select></Field>
+        <Field label={t('orders.deliveryZone')}><select value={f.deliveryZoneId}
+          onChange={(e) => { setDeliveryManual(false);
+            setF({ ...f, deliveryZoneId: e.target.value }); }}>
+          <option value="">{t('orders.noZone')}</option>
+          {zoneRows.map((z) => <option key={z.id} value={z.id}>
+            {lang === 'bn' && (z.nameBn ?? z.name_bn) ? (z.nameBn ?? z.name_bn) : (z.nameEn ?? z.name_en ?? z.name)} · {fmtMoney(z.chargePaisa ?? z.charge_paisa)}</option>)}
+        </select>{zoneHint && <span className="muted small">{zoneHint}</span>}</Field>
         <Field label={`${t('orders.deliveryCharge')} ৳`}><input type="text" inputMode="decimal" value={f.deliveryCharge}
-          onChange={(e) => setF({ ...f, deliveryCharge: e.target.value })} /></Field>
+          onChange={(e) => { setDeliveryManual(true);
+            setF({ ...f, deliveryCharge: e.target.value }); }} /></Field>
+        {!editing && <Field label={t('orders.couponCode')}><input value={f.couponCode}
+          placeholder="EID10" style={{ textTransform: 'uppercase' }}
+          onChange={(e) => setF({ ...f, couponCode: e.target.value.toUpperCase() })} /></Field>}
+        <Field label={t('orders.tags')}><input value={f.tags} placeholder={t('orders.tagsPh')}
+          onChange={(e) => setF({ ...f, tags: e.target.value })} /></Field>
+        <Field label={t('orders.assignee')}><select value={f.assignedUserId}
+          onChange={(e) => setF({ ...f, assignedUserId: e.target.value })}>
+          <option value="">{t('orders.unassigned')}</option>
+          {userRows.map((u) => <option key={u.id} value={u.id}>
+            {u.display_name ?? u.displayName ?? u.username}</option>)}
+        </select></Field>
         <Field label={`${t('orders.advancePaid')} ৳`}><input type="text" inputMode="decimal" value={f.advance}
           onChange={(e) => setF({ ...f, advance: e.target.value })} /></Field>
         <Field label={t('orders.paymentMethod')}><select value={f.paymentMethod}
@@ -306,35 +434,29 @@ export default function Orders() {
   const { run } = useAction();
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('all');
+  const [channel, setChannel] = useState('all');
+  const [bulkPrint, setBulkPrint] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<any>>(new Set());
   const [bulkStatus, setBulkStatus] = useState('confirmed');
   const [form, setForm] = useState<{ open: boolean; order?: Row | null }>({ open: false });
   const [print, setPrint] = useState<{ orderId: any; kind: string } | null>(null);
-  const [menuFor, setMenuFor] = useState<any>(null);
   const [detail, setDetail] = useState<Row | null>(null);
   const [visibleCount, setVisibleCount] = useState(100);
 
-  const effectiveSearch = search || globalSearch;
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  useEffect(() => {
+    const id = setTimeout(() => setDebouncedSearch(search), 250);
+    return () => clearTimeout(id);
+  }, [search]);
+  const effectiveSearch = debouncedSearch || globalSearch;
   const { data, error, loading, reload } = useLoad(
     () => call('orders.list', { search: effectiveSearch || undefined, limit: 200,
-      filters: status === 'all' ? undefined : { status } }),
-    [effectiveSearch, status]);
+      filters: { ...(status === 'all' ? {} : { status }),
+        ...(channel === 'all' ? {} : { channel }) } }),
+    [effectiveSearch, status, channel]);
   const orders = asRows(data);
   const visibleOrders = orders.slice(0, visibleCount);
   useEffect(() => { setVisibleCount(100); }, [effectiveSearch, status]);
-  // Close the row print menu on outside click / Escape.
-  useEffect(() => {
-    if (menuFor === null) return;
-    const onDown = (e: MouseEvent) => {
-      if (!(e.target as HTMLElement).closest('.menu-wrap')) setMenuFor(null);
-    };
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setMenuFor(null); };
-    document.addEventListener('mousedown', onDown);
-    document.addEventListener('keydown', onKey);
-    return () => { document.removeEventListener('mousedown', onDown);
-      document.removeEventListener('keydown', onKey); };
-  }, [menuFor]);
-
   useEffect(() => { if (newOrderSignal > 0 && !locked && can('orders', 'create')) setForm({ open: true }); },
     [newOrderSignal]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -359,6 +481,11 @@ export default function Orders() {
       </PageHead>
       <div className="toolbar filter-bar orders-filter">
         <SearchInput value={search} onChange={setSearch} placeholder={t('orders.searchPlaceholder')} />
+        <select value={channel} aria-label={t('orders.channel')} style={{ width: 170 }}
+          onChange={(e) => setChannel(e.target.value)}>
+          <option value="all">{t('orders.allChannels')}</option>
+          {ORDER_CHANNELS.map((c) => <option key={c} value={c}>{t(channelLabelKey(c))}</option>)}
+        </select>
         <div className="tabs" style={{ flex: '1 1 100%', borderRadius: 18, overflow: 'visible' }}>
           {['all', ...ORDER_STATUSES].map((s) => (
             <button key={s} className={status === s ? 'active' : ''} onClick={() => setStatus(s)}>{statusLabel(lang, s)}</button>))}
@@ -366,7 +493,7 @@ export default function Orders() {
         {!loading && !error && <span className="chip"><ShoppingBag size={14} /> {t('orders.shown', { count: orders.length })}</span>}
         <DensityToggle />
       </div>
-      {selected.size > 0 && (can('orders', 'edit') || locked) && (
+      {selected.size > 0 && (
         <div className="toolbar filter-bar bulk-bar">
           <span className="chip">{t('orders.selected', { count: selected.size })}</span>
           <label style={{ margin: 0 }}>{t('orders.setStatus')}</label>
@@ -397,6 +524,12 @@ export default function Orders() {
                   }, t('orders.bulkUndone'));
                 } });
             }}>{t('orders.applyStatus')}</button>
+          {can('orders', 'print') && <>
+            <button className="btn sm outline" onClick={() => setBulkPrint('a4-picklist')}>
+              <Printer size={14} /> {t('orders.pickList')}</button>
+            <button className="btn sm outline" onClick={() => setBulkPrint('a4-dispatch')}>
+              <Printer size={14} /> {t('orders.dispatchSheet')}</button>
+          </>}
           <button className="btn sm outline" onClick={() => setSelected(new Set())}>{t('common.clearSelection')}</button>
         </div>
       )}
@@ -417,12 +550,12 @@ export default function Orders() {
               <col className="col-courier" /><col className="col-money" />
               <col className="col-money col-advance" /><col className="col-remaining" />
               <col className="col-actions" /></colgroup>
-            <thead><tr><th><input type="checkbox" style={{ width: 'auto' }} disabled={locked}
-                title={locked ? t('demo.disabled') : t('orders.selectAllShown')} aria-label={t('orders.selectAllShown')}
+            <thead><tr><th><input type="checkbox" style={{ width: 'auto' }}
+                title={t('orders.selectAllShown')} aria-label={t('orders.selectAllShown')}
                 checked={orders.length > 0 && orders.every((o) => selected.has(o.id))}
                 onChange={(e) => setSelected(e.target.checked ? new Set(orders.map((o) => o.id)) : new Set())} /></th><th>{t('orders.order')}</th><th>{t('orders.customer')}</th><th>{t('common.status')}</th><th>{t('orders.courierTracking')}</th>
               <th className="right">{t('common.total')}</th><th className="right">{t('orders.advance')}</th><th className="right">{t('orders.remaining')}</th><th></th></tr></thead>
-            <tbody>{visibleOrders.map((o, rowIdx) => {
+            <tbody>{visibleOrders.map((o) => {
               const total = Number(v(o, 'totalPaisa', 'total_paisa', 'total') ?? 0);
               const advance = Number(v(o, 'advancePaisa', 'advance_paisa') ?? 0);
               // paid_paisa includes advance + later payments/settlements;
@@ -432,15 +565,20 @@ export default function Orders() {
               return (
                 <tr key={o.id}>
                   <td><input type="checkbox" style={{ width: 'auto' }} checked={selected.has(o.id)}
-                    disabled={locked} title={locked ? t('demo.disabled') : undefined}
                     onChange={() => toggle(o.id)} aria-label={t('orders.selectOrder')} /></td>
                   <td><b className="cell-code">#{orderCode(o)}</b>
-                    <span className="muted small cell-sub nowrap">{formatDateLang(lang, v(o, 'createdAt', 'created_at', 'date'))}</span></td>
+                    <span className="muted small cell-sub nowrap">{formatDateLang(lang, v(o, 'createdAt', 'created_at', 'date'))}
+                      {' · '}{t(channelLabelKey(String(v(o, 'channel') ?? 'other')))}
+                      {v(o, 'packedAt', 'packed_at') ? ` · ${t('orders.packed')}` : ''}</span></td>
                   <td><div className="row">
                     <span className="avatar" aria-hidden>{initials(String(v(o, 'customerName', 'customer_name') ?? '?'))}</span>
                     <div className="cust-cell">
                       <span className="cell-truncate" title={String(v(o, 'customerName', 'customer_name') ?? '')}>{v(o, 'customerName', 'customer_name') ?? '—'}</span>
-                      <span className="muted small cell-sub nowrap">{v(o, 'phone', 'customerPhone') ?? ''}</span></div>
+                      <span className="muted small cell-sub nowrap">{v(o, 'phone', 'customerPhone') ?? ''}
+                        {v(o, 'customerRiskFlag', 'customer_risk_flag') &&
+                          v(o, 'customerRiskFlag', 'customer_risk_flag') !== 'none' &&
+                          <> <RiskBadge risk={{ riskFlag: v(o, 'customerRiskFlag', 'customer_risk_flag') }} /></>}
+                      </span></div>
                   </div></td>
                   <td>{can('orders', 'edit') || locked
                     ? <select value={o.status} data-status={String(o.status ?? '')} aria-label={t('orders.statusLabel')}
@@ -466,18 +604,18 @@ export default function Orders() {
                       title={locked ? t('demo.disabled') : t('orders.duplicate')}
                       onClick={() => run(async () => { await call('orders.duplicate', { id: o.id }); reload(); }, t('orders.duplicated'))}>
                       <Copy size={16} /></button>}
+                    {(can('orders', 'edit') || locked) && (
+                      <button className="icon-btn ghost" disabled={locked}
+                        aria-label={v(o, 'packedAt', 'packed_at') ? t('orders.unpack') : t('orders.pack')}
+                        title={locked ? t('demo.disabled')
+                          : v(o, 'packedAt', 'packed_at') ? t('orders.unpack') : t('orders.pack')}
+                        onClick={() => run(async () => {
+                          await call('orders.pack', { id: o.id }); reload();
+                        }, t('orders.packedToggled'))}>
+                        <PackageCheck size={16}
+                          color={v(o, 'packedAt', 'packed_at') ? 'var(--accent)' : undefined} /></button>)}
                     {can('orders', 'print') && (
-                      <span className="menu-wrap">
-                        <button className="btn sm outline" title={t('orders.printTitle')}
-                          aria-haspopup="menu" aria-expanded={menuFor === o.id}
-                          onClick={() => setMenuFor(menuFor === o.id ? null : o.id)}><Printer size={15} /> {t('common.print')}</button>
-                        {menuFor === o.id && (
-                          <div className={`menu${rowIdx >= visibleOrders.length - 2 ? ' menu-up' : ''}`} role="menu">
-                            {PRINT_KINDS.map((p) => (
-                              <button key={p.kind} onClick={() => { setMenuFor(null); setPrint({ orderId: o.id, kind: p.kind }); }}>
-                                <Printer size={15} /> {t(p.labelKey)}</button>))}
-                          </div>)}
-                      </span>)}
+                      <PrintMenuButton onPick={(kind) => setPrint({ orderId: o.id, kind })} />)}
                     {(can('orders', 'delete') || locked) && o.status !== 'cancelled' && (
                       <button className="icon-btn ghost" disabled={locked}
                         title={locked ? t('demo.disabled') : t('orders.cancelOrder')} onClick={async () => {
@@ -509,9 +647,14 @@ export default function Orders() {
         </div>)}
       {form.open && <OrderForm initial={form.order} onClose={() => setForm({ open: false })} onSaved={reload} />}
       {print && <PrintPreview orderId={print.orderId} kind={print.kind} onClose={() => setPrint(null)} />}
+      {bulkPrint && <PrintModal title={bulkPrint === 'a4-picklist'
+          ? t('orders.pickList') : t('orders.dispatchSheet')}
+        params={{ kind: bulkPrint, orderIds: [...selected] }}
+        onClose={() => setBulkPrint(null)} />}
       {detail && (
         <Modal wide title={t('orders.detailTitle', { no: orderCode(detail) })} onClose={() => setDetail(null)}
-          footer={<button className="btn" onClick={() => setDetail(null)}>{t('common.close')}</button>}>
+          footer={<><CopyMessageButton orderId={detail.id} />
+            <button className="btn" onClick={() => setDetail(null)}>{t('common.close')}</button></>}>
           <div className="grid cols2 equal-row">
             <div className="card">
               <div className="card-head"><span className="avatar" aria-hidden>
@@ -527,6 +670,21 @@ export default function Orders() {
               <div className="kv">
                 <span className="kv-k">{t('common.status')}</span><span className="kv-v"><StatusBadge status={detail.status} /></span>
                 <span className="kv-k">{t('orders.courier')}</span><span className="kv-v">{v(detail, 'courierName') ?? '—'}</span>
+                <span className="kv-k">{t('orders.channel')}</span>
+                <span className="kv-v">{t(channelLabelKey(String(v(detail, 'channel') ?? 'other')))}
+                  {Array.isArray(detail.tags) && detail.tags.length
+                    ? ` · ${detail.tags.join(', ')}` : ''}
+                  {v(detail, 'assigneeName', 'assignee_name')
+                    ? ` · ${t('orders.assignee')}: ${v(detail, 'assigneeName', 'assignee_name')}` : ''}</span>
+                {detail.customerRisk && <><span className="kv-k">{t('orders.customerRisk')}</span>
+                  <span className="kv-v"><RiskBadge risk={detail.customerRisk} />{' '}
+                    {t('orders.riskSummary', { orders: detail.customerRisk.orders,
+                      returned: detail.customerRisk.returned,
+                      pct: detail.customerRisk.returnPct })}</span></>}
+                {v(detail, 'couponCode', 'coupon_code') && <>
+                  <span className="kv-k">{t('orders.couponCode')}</span>
+                  <span className="kv-v">{v(detail, 'couponCode', 'coupon_code')} · −
+                    {fmtMoney(v(detail, 'couponDiscountPaisa', 'coupon_discount_paisa'))}</span></>}
                 <span className="kv-k">{t('orders.trackingId')}</span>
                 <span className="kv-v">{v(detail, 'trackingId', 'tracking_id') ?? v(detail, 'internalTrackingId', 'internal_tracking_id') ?? '—'}</span>
                 {v(detail, 'trackingId', 'tracking_id') && v(detail, 'internalTrackingId', 'internal_tracking_id')

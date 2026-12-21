@@ -1,14 +1,22 @@
 #!/usr/bin/env node
 /**
- * Generate build/icon.ico (multi-size, PNG-embedded) from the Zorvian mark.
+ * Generate build/icon.ico (multi-size, PNG-embedded) + NSIS installer BMPs
+ * from the official MERQO mark.
  *
- * Why not convert build/icon.svg with an external tool? CI must not depend on
- * ImageMagick/Inkscape being present on the runner, and no image library is in
- * package.json. This script therefore rasterises the *same geometry* as
- * build/icon.svg procedurally (rounded-square emerald tile + split-ribbon gold Z)
- * using only Node built-ins, encodes PNGs with node:zlib, and packs them into
- * a Windows ICO container. If you change the SVG geometry/colours, mirror the
- * change here — the constants below match the SVG one-for-one.
+ * Official mark (owner-selected Variant 3 — "Ascending Ribbon"): a flowing
+ * ribbon M whose centreline is a Catmull-Rom spline through MARK_PTS in a
+ * 512x512 box, drawn as segmented strokes with tapered/swelling width
+ * (widthAt) and an emerald -> teal -> gold colour ramp along its length
+ * (MARK_STOPS). Source SVGs: docs/branding/merqo-mark.svg (mark) and
+ * docs/branding/merqo-lockup.svg (lockup); build/icon.svg is the same mark
+ * scaled 0.78125 / translated (56,56) onto a deep-emerald rounded tile.
+ * This script ports that geometry exactly (same spline sampling, segment
+ * count, width and colour maths as the source generator) using only Node
+ * built-ins, so CI needs no ImageMagick/Inkscape and no image library.
+ *
+ * Small-size simplification (identity-preserving): at <=32px the ribbon is
+ * stamped slightly wider (x1.15, x1.25 at 16px) with a shallower end taper,
+ * so the M stays legible in the taskbar; >=48px renders are exact.
  *
  * Fails loudly (non-zero exit) on any error so CI never ships an icon-less
  * build silently. Usage: node scripts/make-icon.mjs [outputPath]
@@ -21,104 +29,146 @@ import { fileURLToPath } from 'node:url';
 const SIZES = [16, 24, 32, 48, 64, 128, 256];
 const SS = 4; // supersampling factor per axis for anti-aliasing
 
-// --- Mark geometry, in the SVG's 512x512 coordinate space -------------------
-const TILE = { x: 16, y: 16, w: 480, h: 480, r: 112 };
-// Hairline gold inset frame: rect x31 y31 450x450 rx98, stroke 3, opacity .38
-const FRAME = { x: 31, y: 31, w: 450, h: 450, r: 98 };
-// Hairline white edge frame: rect x17.5 y17.5 477x477 rx110, stroke 3, opacity .14
-const EDGE = { x: 17.5, y: 17.5, w: 477, h: 477, r: 110 };
-// Split-ribbon Z polygons (bar thickness 68, chamfered outer corners,
-// emerald cut across the diagonal), matching the SVG paths one-for-one:
-//   upper: M150 128 H362 L384 150 V196 L319 246 H219 L284 196 H128 V150 Z
-//   lower: M293 266 L228 316 H384 V362 L362 384 H150 L128 362 V316 L193 266 Z
-const Z_UPPER = [[150,128],[362,128],[384,150],[384,196],[319,246],[219,246],[284,196],[128,196],[128,150]];
-const Z_LOWER = [[293,266],[228,316],[384,316],[384,362],[362,384],[150,384],[128,362],[128,316],[193,266]];
+// --- Official mark geometry (512 box, mirrors docs/branding/merqo-mark.svg) -
+const MARK_PTS = [[96,398],[120,292],[176,196],[232,178],[266,312],[322,206],[386,120],[428,150],[414,300],[452,262],[486,196]];
+const MARK_WIDTH = 68;
+const MARK_STOPS = [[0,'#B2F0E4'],[0.25,'#0E9F8A'],[0.5,'#04503C'],[0.72,'#8A6D1A'],[1,'#E3B93E']];
+const TILE_BG = ['#064E3B', '#032E22']; // diagonal gradient, rx 112, full-bleed
+const MARK_TRANSFORM = { tx: 27.9, ty: 62.3, scale: 0.78125 }; // optically centred: mark bbox centre (289.7,245.3) shifted (-36,+8) in mark space
 
 const hex = (h) => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
-// Gradient stops, matching the SVG <linearGradient> definitions.
-const BG_STOPS = [[0, hex('#0E7A5C')], [0.45, hex('#065F46')], [0.78, hex('#04382A')], [1, hex('#02231A')]]; // diagonal
-const GOLD_TOP_STOPS = [[0, hex('#FFE9A8')], [0.45, hex('#F3C94E')], [1, hex('#D99A22')]];
-const GOLD_BOTTOM_STOPS = [[0, hex('#E8B33C')], [0.55, hex('#C98A1B')], [1, hex('#9A6508')]];
-const FRAME_RGB = hex('#E8B33C');
-
 function gradient(stops, t) {
+  const rgbStops = stops.map(([p, c]) => [p, hex(c)]);
   t = Math.min(1, Math.max(0, t));
-  for (let i = 1; i < stops.length; i++) {
-    if (t <= stops[i][0]) {
-      const [t0, c0] = stops[i - 1];
-      const [t1, c1] = stops[i];
+  for (let i = 1; i < rgbStops.length; i++) {
+    if (t <= rgbStops[i][0]) {
+      const [t0, c0] = rgbStops[i - 1];
+      const [t1, c1] = rgbStops[i];
       const f = (t - t0) / (t1 - t0);
       return c0.map((v, k) => v + (c1[k] - v) * f);
     }
   }
-  return stops[stops.length - 1][1];
+  return rgbStops[rgbStops.length - 1][1];
 }
 
-function insideRoundedRect(x, y, rect = TILE) {
-  const { x: tx, y: ty, w, h, r } = rect;
-  const cx = Math.min(Math.max(x, tx + r), tx + w - r);
-  const cy = Math.min(Math.max(y, ty + r), ty + h - r);
-  return (x - cx) ** 2 + (y - cy) ** 2 <= r * r && x >= tx && x <= tx + w && y >= ty && y <= ty + h;
-}
-
-function insidePolygon(x, y, poly) {
-  let inside = false;
-  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-    const [xi, yi] = poly[i], [xj, yj] = poly[j];
-    if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+// Catmull-Rom spline through MARK_PTS (same formulation as the source).
+function catmull(pts, samples = 160) {
+  const p = [pts[0], ...pts, pts[pts.length - 1]];
+  const out = [];
+  const segs = p.length - 3;
+  for (let i = 0; i < segs; i++) {
+    const [p0, p1, p2, p3] = [p[i], p[i + 1], p[i + 2], p[i + 3]];
+    const n = Math.max(8, Math.floor(samples / segs));
+    for (let j = 0; j < n; j++) {
+      const t = j / n, t2 = t * t, t3 = t2 * t;
+      out.push([
+        0.5 * ((2 * p1[0]) + (-p0[0] + p2[0]) * t + (2 * p0[0] - 5 * p1[0] + 4 * p2[0] - p3[0]) * t2 + (-p0[0] + 3 * p1[0] - 3 * p2[0] + p3[0]) * t3),
+        0.5 * ((2 * p1[1]) + (-p0[1] + p2[1]) * t + (2 * p0[1] - 5 * p1[1] + 4 * p2[1] - p3[1]) * t2 + (-p0[1] + 3 * p1[1] - 3 * p2[1] + p3[1]) * t3),
+      ]);
+    }
   }
-  return inside;
+  out.push(pts[pts.length - 1]);
+  return out;
 }
 
-// Stroke band test: point lies within the 3px stroke centred on rect's edge.
-function onStroke(x, y, rect) {
-  const inset = { x: rect.x + 1.5, y: rect.y + 1.5, w: rect.w - 3, h: rect.h - 3, r: rect.r - 1.5 };
-  const outset = { x: rect.x - 1.5, y: rect.y - 1.5, w: rect.w + 3, h: rect.h + 3, r: rect.r + 1.5 };
-  return insideRoundedRect(x, y, outset) && !insideRoundedRect(x, y, inset);
+function widthAt(t, small) {
+  // Taper both ends, slight swell mid-ribbon (source formula). Small sizes
+  // use a shallower taper so the ribbon tips do not vanish at 16px.
+  const floor = small ? 0.55 : 0.28;
+  const taper = Math.min(t, 1 - t) < 0.10
+    ? Math.min(1, (Math.min(t, 1 - t) / 0.12) * (1 - floor) + floor)
+    : 1;
+  return MARK_WIDTH * taper * (0.94 + 0.10 * Math.sin(Math.PI * t));
 }
 
-function sample(x, y) {
-  // Returns [r,g,b,a] floats 0..255 for one point in 512-space, or null.
-  // Paint order and gradient maths mirror the SVG exactly: gradients are
-  // objectBoundingBox, so t is the projection onto the gradient vector in
-  // the shape's normalised bbox coordinates.
-  if (!insideRoundedRect(x, y)) return null;
-  // Tile bg: gradient (0,0)->(1,1) over the tile bbox (16..496).
-  let rgb = gradient(BG_STOPS, ((x - 16) / 480 + (y - 16) / 480) / 2);
-  // Top sheen: white 0.18 alpha at tile top fading to 0 at 42% tile height.
-  const sheen = 0.18 * Math.max(0, 1 - ((y - 16) / 480) / 0.42);
-  rgb = rgb.map((v) => v + (255 - v) * sheen);
-  // Hairline gold inset frame, then hairline white edge frame (SVG order).
-  if (onStroke(x, y, FRAME)) rgb = rgb.map((v, k) => v + (FRAME_RGB[k] - v) * 0.38);
-  if (onStroke(x, y, EDGE)) rgb = rgb.map((v) => v + (255 - v) * 0.14);
-  // Split-ribbon Z facets: gradient (0,0)->(0.35,1) over each facet's bbox
-  // (x 128..384, upper y 128..246 / lower y 266..384); t = projection.
-  const goldT = (y0) => (((x - 128) / 256) * 0.35 + (y - y0) / 118) / (0.35 ** 2 + 1);
-  if (insidePolygon(x, y, Z_UPPER)) rgb = gradient(GOLD_TOP_STOPS, goldT(128));
-  else if (insidePolygon(x, y, Z_LOWER)) rgb = gradient(GOLD_BOTTOM_STOPS, goldT(266));
-  return [...rgb, 255];
+// Segmented strokes as the source SVG emits them (132 vs source 44 for a smooth ramp).
+function markSegments() {
+  const pts = catmull(MARK_PTS, 160);
+  const n = pts.length;
+  const seg = 132; // 3x source segment count: same geometry, smooth ramp
+  const out = [];
+  for (let s = 0; s < seg; s++) {
+    const i0 = Math.floor((s / seg) * (n - 1));
+    const i1 = Math.floor(((s + 1) / seg) * (n - 1));
+    const t = (s + 0.5) / seg;
+    out.push({ points: pts.slice(i0, i1 + 1), t, color: gradient(MARK_STOPS, t) });
+  }
+  return out;
+}
+const SEGMENTS = markSegments();
+
+function insideTile(x, y) {
+  // Rounded rect 0..512, rx 112 (512-space).
+  const cx = Math.min(Math.max(x, 112), 400);
+  const cy = Math.min(Math.max(y, 112), 400);
+  return (x - cx) ** 2 + (y - cy) ** 2 <= 112 ** 2 && x >= 0 && x <= 512 && y >= 0 && y <= 512;
 }
 
 function renderPngPixels(size) {
+  const small = size <= 32;
+  const widthScale = size <= 16 ? 1.25 : size <= 32 ? 1.15 : 1;
+  const W = size * SS;
+  const buf = new Float32Array(W * W * 4); // r,g,b,a (a = coverage count)
+  const toPx = (v) => (v / 512) * W;
+  // Tile background.
+  const [bg0, bg1] = [hex(TILE_BG[0]), hex(TILE_BG[1])];
+  for (let py = 0; py < W; py++) {
+    for (let px = 0; px < W; px++) {
+      const x = ((px + 0.5) / W) * 512;
+      const y = ((py + 0.5) / W) * 512;
+      if (!insideTile(x, y)) continue;
+      const t = (x / 512 + y / 512) / 2;
+      const o = (py * W + px) * 4;
+      buf[o] = bg0[0] + (bg1[0] - bg0[0]) * t;
+      buf[o + 1] = bg0[1] + (bg1[1] - bg0[1]) * t;
+      buf[o + 2] = bg0[2] + (bg1[2] - bg0[2]) * t;
+      buf[o + 3] = 1;
+    }
+  }
+  // Ribbon: stamp discs along each segment polyline (round caps/joins),
+  // in path order, exactly covering the segmented strokes of the SVG.
+  const { tx, ty, scale } = MARK_TRANSFORM;
+  for (const seg of SEGMENTS) {
+    const radius = toPx((widthAt(seg.t, small) * widthScale * scale) / 2);
+    const pts = seg.points.map(([x, y]) => [toPx(x * scale + tx), toPx(y * scale + ty)]);
+    const stamp = (cx, cy) => {
+      const x0 = Math.max(0, Math.floor(cx - radius));
+      const x1 = Math.min(W - 1, Math.ceil(cx + radius));
+      const y0 = Math.max(0, Math.floor(cy - radius));
+      const y1 = Math.min(W - 1, Math.ceil(cy + radius));
+      for (let py = y0; py <= y1; py++) {
+        for (let px = x0; px <= x1; px++) {
+          if ((px + 0.5 - cx) ** 2 + (py + 0.5 - cy) ** 2 > radius * radius) continue;
+          const o = (py * W + px) * 4;
+          if (buf[o + 3] === 0) continue; // never paint outside the tile
+          buf[o] = seg.color[0]; buf[o + 1] = seg.color[1]; buf[o + 2] = seg.color[2];
+        }
+      }
+    };
+    for (let i = 0; i < pts.length - 1; i++) {
+      const [ax, ay] = pts[i];
+      const [bx, by] = pts[i + 1];
+      const steps = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / 1.5));
+      for (let j = 0; j <= steps; j++) stamp(ax + ((bx - ax) * j) / steps, ay + ((by - ay) * j) / steps);
+    }
+    if (pts.length === 1) stamp(pts[0][0], pts[0][1]);
+  }
+  // Downsample SSxSS -> size.
   const rgba = Buffer.alloc(size * size * 4);
   for (let py = 0; py < size; py++) {
     for (let px = 0; px < size; px++) {
       let r = 0, g = 0, b = 0, a = 0;
       for (let sy = 0; sy < SS; sy++) {
         for (let sx = 0; sx < SS; sx++) {
-          const x = ((px + (sx + 0.5) / SS) / size) * 512;
-          const y = ((py + (sy + 0.5) / SS) / size) * 512;
-          const s = sample(x, y);
-          if (s) { r += s[0]; g += s[1]; b += s[2]; a += s[3]; }
+          const o = ((py * SS + sy) * W + (px * SS + sx)) * 4;
+          if (buf[o + 3]) { r += buf[o]; g += buf[o + 1]; b += buf[o + 2]; a += 1; }
         }
       }
-      const n = SS * SS, o = (py * size + px) * 4;
-      // Un-premultiply-ish: average colour over covered samples only.
-      const covered = a / 255;
-      rgba[o] = covered ? Math.round(r / covered) : 0;
-      rgba[o + 1] = covered ? Math.round(g / covered) : 0;
-      rgba[o + 2] = covered ? Math.round(b / covered) : 0;
-      rgba[o + 3] = Math.round(a / n);
+      const o = (py * size + px) * 4;
+      rgba[o] = a ? Math.round(r / a) : 0;
+      rgba[o + 1] = a ? Math.round(g / a) : 0;
+      rgba[o + 2] = a ? Math.round(b / a) : 0;
+      rgba[o + 3] = Math.round((a / (SS * SS)) * 255);
     }
   }
   return rgba;
@@ -176,7 +226,8 @@ function buildIco(pngs) {
 }
 
 const out = resolve(process.argv[2] ?? resolve(dirname(fileURLToPath(import.meta.url)), '..', 'build', 'icon.ico'));
-const pngs = SIZES.map((size) => ({ size, png: encodePng(size, renderPngPixels(size)) }));
+const rendered = new Map(SIZES.map((size) => [size, renderPngPixels(size)]));
+const pngs = SIZES.map((size) => ({ size, png: encodePng(size, rendered.get(size)) }));
 for (const { size, png } of pngs) {
   if (png.length < 100 || png.readUInt32BE(16) !== size) throw new Error(`icon render failed for ${size}px`);
 }
@@ -202,25 +253,23 @@ function writeBmp(path, w, h, pixel) {
 }
 const lerp = (a, b, t) => Math.round(a + (b - a) * t);
 function brandPixel(w, h) {
-  // Emerald field with the real mark (sample() in 512-space) centred on it,
-  // supersampled 3x3 so the ribbon edges stay clean at BMP sizes.
+  // Deep-emerald gradient field with the real icon tile (rendered above at
+  // 256px) centred on it, bilinearly sampled, alpha-composited.
+  const icon = rendered.get(256);
   const side = Math.min(w, h) * 0.88;
   const ox = (w - side) / 2, oy = (h - side) / 2;
   return (x, y) => {
     const t = (x / w + y / h) / 2;
-    let r = lerp(14, 4, t), g = lerp(130, 36, t), b = lerp(98, 28, t);
-    let sr = 0, sg = 0, sb = 0, n = 0;
-    for (let j = 0; j < 3; j++) for (let i = 0; i < 3; i++) {
-      const mx = ((x + (i + 0.5) / 3 - ox) / side) * 512;
-      const my = ((y + (j + 0.5) / 3 - oy) / side) * 512;
-      const s = sample(mx, my);
-      if (s) { sr += s[0]; sg += s[1]; sb += s[2]; n++; }
-    }
-    if (n) {
-      const a = n / 9;
-      r = Math.round(r * (1 - a) + (sr / n) * a);
-      g = Math.round(g * (1 - a) + (sg / n) * a);
-      b = Math.round(b * (1 - a) + (sb / n) * a);
+    let r = lerp(6, 3, t), g = lerp(78, 46, t), b = lerp(59, 34, t);
+    const u = (x - ox) / side, v = (y - oy) / side;
+    if (u >= 0 && u < 1 && v >= 0 && v < 1) {
+      const ix = Math.min(255, Math.floor(u * 256));
+      const iy = Math.min(255, Math.floor(v * 256));
+      const o = (iy * 256 + ix) * 4;
+      const a = icon[o + 3] / 255;
+      r = Math.round(r * (1 - a) + icon[o] * a);
+      g = Math.round(g * (1 - a) + icon[o + 1] * a);
+      b = Math.round(b * (1 - a) + icon[o + 2] * a);
     }
     return [r, g, b];
   };
