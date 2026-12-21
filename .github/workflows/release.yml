@@ -69,7 +69,7 @@ jobs:
       - name: Package License Generator (portable)
         run: npx electron-builder --win --x64 --config electron-builder.license.json
       - name: Package Demo (portable, view-only)
-          run: npx electron-builder --win --x64 --config electron-builder.demo.json
+        run: npx electron-builder --win --x64 --config electron-builder.demo.json
       - name: Collect release assets and SHA-256 checksums
         shell: bash
         run: |
