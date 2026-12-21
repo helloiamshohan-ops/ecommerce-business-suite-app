@@ -9,7 +9,7 @@ import {
   ApiError, id, nowIso, today, hashPassword, verifyPassword, newToken,
   camelToSnake, pub, pubAll, reqString, optString, intField, toCsv, parseCsv,
 } from './helpers';
-import { SEED_ROLES, hasPermission } from '../shared/permissions';
+import { SEED_ROLES, hasPermission, MODULES, ACTIONS } from '../shared/permissions';
 import { ORDER_STATUSES, type LicensePayload, type OrderStatus } from '../shared/types';
 import { renderPrintHtml, type PrintKind } from './print';
 import { LanHost } from './lan';
@@ -31,34 +31,96 @@ export interface ServiceOptions {
 type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 type Params = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
+/** Deterministic JSON (sorted keys) for request hashing. */
+function stableStringify(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableStringify).join(',')}]`;
+  if (value && typeof value === 'object') {
+    const obj = value as Record<string, unknown>;
+    return `{${Object.keys(obj).sort()
+      .map((k) => `${JSON.stringify(k)}:${stableStringify(obj[k])}`).join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
+}
+function stripTransportKeys(params: Params): Params {
+  const { _token, _idem, ...rest } = params;
+  void _token; void _idem;
+  return rest;
+}
+/** True if a response carries a session token anywhere (never cache those). */
+function containsToken(value: unknown, depth = 0): boolean {
+  if (depth > 6 || !value || typeof value !== 'object') return false;
+  if (Array.isArray(value)) return value.some((v) => containsToken(v, depth + 1));
+  return Object.entries(value as Record<string, unknown>).some(([k, v]) =>
+    (k === 'token' && typeof v === 'string' && v.length >= 32) || containsToken(v, depth + 1));
+}
+
 const PUBLIC_METHODS = new Set(['system.status', 'system.activate', 'system.setupBusiness', 'auth.login']);
 
-// method prefix -> [module, action-by-suffix]
+/** How a call reached the service. `viaLan` calls come from the embedded
+ *  HTTP host (another PC); local calls come from this PC's renderer via IPC. */
+export interface DispatchContext { viaLan?: boolean; remoteAddress?: string }
+
+// Exhaustive method -> required [module, action] map (SECURITY_REVIEW H2).
+// Fail closed: a method absent from this table is rejected as unknown before
+// routing, so a future method can never fall through to a permissive default
+// (previously purchases.pay fell through to purchases.view). `null` means
+// "authenticated self-service / public" (auth.me, logout, changePassword,
+// system.* pre-login methods); authentication is still enforced for the
+// non-public ones.
 const ENTITY_MODULE: Record<string, string> = {
   products: 'products', customers: 'customers', suppliers: 'suppliers', couriers: 'couriers',
   categories: 'products', expenseCategories: 'expenses', incomeCategories: 'income',
   accounts: 'accounting', employees: 'users', notes: 'dashboard',
-  orders: 'orders', purchases: 'purchases', payments: 'payments', expenses: 'expenses',
-  income: 'income', courierShipments: 'couriers', settlements: 'couriers',
-  returns: 'returns', users: 'users', roles: 'users', settings: 'settings',
-  inventory: 'inventory', reports: 'reports', dashboard: 'dashboard', audit: 'users',
-  backup: 'settings', lan: 'settings', print: 'orders', import: 'products',
 };
-function requiredPermission(method: string): [string, string] | null {
-  const [prefix, action] = method.split('.');
-  const module = ENTITY_MODULE[prefix];
-  if (!module) return null;
-  const map: Record<string, string> = {
-    list: 'view', get: 'view', summary: 'view', run: 'view', movements: 'view',
-    create: 'create', update: 'edit', delete: 'delete', setStatus: 'edit',
-    duplicate: 'create', cancel: 'edit', bulkStatus: 'edit', exportCsv: 'export',
-    adjust: 'edit', render: 'print', csv: 'create', status: 'view',
-    startHost: 'manage', stopHost: 'manage', connect: 'manage', disconnect: 'manage',
-    restore: 'manage',
-  };
-  if (prefix === 'settings') return ['settings', action === 'get' ? 'view' : 'manage'];
-  if (prefix === 'backup') return ['settings', action === 'list' ? 'view' : 'manage'];
-  return [module, map[action] ?? 'view'];
+const METHOD_PERMISSIONS: Record<string, [string, string] | null> = {
+  'system.status': null, 'system.activate': null, 'system.setupBusiness': null,
+  'auth.login': null, 'auth.logout': null, 'auth.me': null, 'auth.changePassword': null,
+  'dashboard.summary': ['dashboard', 'view'],
+  'orders.list': ['orders', 'view'], 'orders.get': ['orders', 'view'],
+  'orders.create': ['orders', 'create'], 'orders.update': ['orders', 'edit'],
+  'orders.setStatus': ['orders', 'edit'], 'orders.duplicate': ['orders', 'create'],
+  'orders.cancel': ['orders', 'edit'], 'orders.bulkStatus': ['orders', 'edit'],
+  'orders.exportCsv': ['orders', 'export'],
+  'purchases.list': ['purchases', 'view'], 'purchases.get': ['purchases', 'view'],
+  'purchases.create': ['purchases', 'create'],
+  // Paying a supplier moves money out: requires edit, never view (H2).
+  'purchases.pay': ['purchases', 'edit'], 'purchases.payment': ['purchases', 'edit'],
+  'payments.list': ['payments', 'view'], 'payments.create': ['payments', 'create'],
+  'expenses.list': ['expenses', 'view'], 'expenses.create': ['expenses', 'create'],
+  'expenses.update': ['expenses', 'edit'], 'expenses.delete': ['expenses', 'delete'],
+  'income.list': ['income', 'view'], 'income.create': ['income', 'create'],
+  'income.update': ['income', 'edit'], 'income.delete': ['income', 'delete'],
+  'courierShipments.list': ['couriers', 'view'], 'courierShipments.create': ['couriers', 'create'],
+  'courierShipments.update': ['couriers', 'edit'],
+  'settlements.list': ['couriers', 'view'], 'settlements.create': ['couriers', 'create'],
+  'returns.list': ['returns', 'view'], 'returns.create': ['returns', 'create'],
+  'inventory.adjust': ['inventory', 'edit'], 'inventory.movements': ['inventory', 'view'],
+  'reports.run': ['reports', 'view'], 'reports.exportCsv': ['reports', 'export'],
+  'users.list': ['users', 'view'], 'users.create': ['users', 'create'],
+  'users.update': ['users', 'edit'], 'users.delete': ['users', 'delete'],
+  'roles.list': ['users', 'view'], 'roles.create': ['users', 'create'],
+  'roles.update': ['users', 'edit'], 'roles.delete': ['users', 'delete'],
+  'settings.get': ['settings', 'view'], 'settings.update': ['settings', 'manage'],
+  'backup.create': ['settings', 'manage'], 'backup.list': ['settings', 'view'],
+  'backup.restore': ['settings', 'manage'],
+  'lan.startHost': ['settings', 'manage'], 'lan.stopHost': ['settings', 'manage'],
+  'lan.connect': ['settings', 'manage'], 'lan.disconnect': ['settings', 'manage'],
+  'lan.status': ['settings', 'view'],
+  'audit.list': ['users', 'manage'],
+  'print.render': ['orders', 'print'],
+  // Baseline only; importCsv additionally requires <entity>.create (H3).
+  'import.csv': ['products', 'create'],
+};
+for (const [entity, module] of Object.entries(ENTITY_MODULE)) {
+  METHOD_PERMISSIONS[`${entity}.list`] = [module, 'view'];
+  METHOD_PERMISSIONS[`${entity}.get`] = [module, 'view'];
+  METHOD_PERMISSIONS[`${entity}.create`] = [module, 'create'];
+  METHOD_PERMISSIONS[`${entity}.update`] = [module, 'edit'];
+  METHOD_PERMISSIONS[`${entity}.delete`] = [module, 'delete'];
+}
+function requiredPermission(method: string): [string, string] | null | undefined {
+  return Object.prototype.hasOwnProperty.call(METHOD_PERMISSIONS, method)
+    ? METHOD_PERMISSIONS[method] : undefined;
 }
 
 interface EntityCfg {
@@ -92,13 +154,18 @@ export class ZorvianService {
   hostUrl: string | null = null;
   private lanHost: LanHost | null = null;
   private deviceCache: (DeviceIdentity & { components: Record<string, string> }) | null = null;
+  private autoBackupTimer: ReturnType<typeof setInterval> | null = null;
+  private autoBackupRunning = false;
 
   constructor(opts: ServiceOptions) {
     this.opts = opts;
     fs.mkdirSync(opts.dataDir, { recursive: true });
     this.db = openDatabase(opts.dbPath);
   }
-  close(): void { try { this.db.close(); } catch { /* already closed */ } }
+  close(): void {
+    this.stopAutoBackup();
+    try { this.db.close(); } catch { /* already closed */ }
+  }
 
   // ---------- low-level helpers ----------
   private one(sql: string, ...args: unknown[]): Row | undefined {
@@ -116,6 +183,12 @@ export class ZorvianService {
   }
   private setSetting(key: string, value: string): void {
     this.run('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', key, value);
+  }
+  /** Read a JSON-encoded setting with a fallback (settings are stored JSON). */
+  private settingJson<T>(key: string, fallback: T): T {
+    const raw = this.setting(key);
+    if (raw === null) return fallback;
+    try { return JSON.parse(raw) as T; } catch { return fallback; }
   }
   private audit(userId: string | null, action: string, entity?: string, entityId?: string, details?: unknown): void {
     try {
@@ -143,28 +216,37 @@ export class ZorvianService {
   }
 
   // ---------- dispatch ----------
-  async dispatch(method: string, params: Params = {}): Promise<unknown> {
+  /** License gate + authentication + RBAC. Returns the user (null for public
+   *  methods). Throws ApiError on any failure. Used by dispatch() and by the
+   *  LAN idempotency layer, which must authenticate BEFORE serving a cache. */
+  private async authorize(method: string, params: Params): Promise<Row | null> {
+    const perm = requiredPermission(method);
+    if (perm === undefined) throw new ApiError(`Unknown method: ${method}`, 'UNKNOWN_METHOD');
+    const lic = await this.licenseState();
+    if (!lic.licensed && !['system.status', 'system.activate', 'system.setupBusiness'].includes(method)) {
+      throw new ApiError('This device is not licensed. Activate a license first.', 'UNLICENSED');
+    }
+    if (PUBLIC_METHODS.has(method)) return null;
+    const user = this.authenticate(params._token);
+    // Owner bypass is keyed on the is_owner flag, never the role name (H4):
+    // a renamed/duplicated role cannot inherit it.
+    if (perm && Number(user.role_is_owner) !== 1 && !hasPermission(user.permissions, perm[0], perm[1])) {
+      throw new ApiError(`Permission denied: ${perm[0]}.${perm[1]}`, 'FORBIDDEN');
+    }
+    return user;
+  }
+
+  async dispatch(method: string, params: Params = {}, ctx: DispatchContext = {}): Promise<unknown> {
     // LAN client mode: forward everything except local system/lan methods.
-    if (this.mode === 'client' && this.hostUrl &&
+    if (!ctx.viaLan && this.mode === 'client' && this.hostUrl &&
         !method.startsWith('lan.') && method !== 'system.status' &&
         method !== 'system.activate' && method !== 'system.setupBusiness') {
       const lic = await this.licenseState();
       if (!lic.licensed) throw new ApiError('This device is not licensed. Activate a license first.', 'UNLICENSED');
       return this.forwardToHost(method, params);
     }
-    const lic = await this.licenseState();
-    if (!lic.licensed && !['system.status', 'system.activate', 'system.setupBusiness'].includes(method)) {
-      throw new ApiError('This device is not licensed. Activate a license first.', 'UNLICENSED');
-    }
-    let user: Row | null = null;
-    if (!PUBLIC_METHODS.has(method)) {
-      user = this.authenticate(params._token);
-      const perm = requiredPermission(method);
-      if (perm && user.role_name !== 'Owner' && !hasPermission(user.permissions, perm[0], perm[1])) {
-        throw new ApiError(`Permission denied: ${perm[0]}.${perm[1]}`, 'FORBIDDEN');
-      }
-    }
-    const result = await this.route(method, params, user);
+    const user = await this.authorize(method, params);
+    const result = await this.route(method, params, user, ctx);
     if (user && !/\.(list|get|summary|run|status|movements)$/.test(method) && method !== 'auth.me') {
       this.audit(user.id, method, method.split('.')[0], (params.id as string) ?? undefined);
     }
@@ -187,26 +269,63 @@ export class ZorvianService {
     return json.data;
   }
 
-  /** Entry point used by the LAN host HTTP server (idempotency-aware). */
-  async dispatchFromLan(method: string, params: Params): Promise<unknown> {
-    const idem = typeof params._idem === 'string' ? params._idem : null;
-    const mutating = !/\.(list|get|summary|run|status|movements)$/.test(method) && method !== 'auth.me';
-    if (idem && mutating) {
-      const existing = this.one('SELECT response FROM idempotency_keys WHERE key = ?', idem);
-      if (existing) return JSON.parse(String(existing.response));
+  /** Entry point used by the LAN host HTTP server (idempotency-aware).
+   *
+   *  SECURITY (C1): the cache is consulted only AFTER license/auth/RBAC,
+   *  is scoped to (user, method, key), binds the key to a hash of the
+   *  request payload, expires after 72 h, is size-capped, and never stores
+   *  auth.* or any response containing a session token. */
+  async dispatchFromLan(method: string, params: Params, remoteAddress?: string): Promise<unknown> {
+    const ctx: DispatchContext = { viaLan: true, remoteAddress };
+    const idem = typeof params._idem === 'string' && params._idem ? params._idem : null;
+    const cacheable = !!idem && !method.startsWith('auth.') && !method.startsWith('system.') &&
+      !method.startsWith('backup.') &&
+      !/\.(list|get|summary|run|status|movements)$/.test(method);
+    if (!cacheable) return this.dispatch(method, params, ctx);
+
+    const user = await this.authorize(method, params); // auth first, always
+    if (!user) return this.dispatch(method, params, ctx); // public method: never cache
+    this.pruneIdempotencyKeys();
+    const scopeKey = createHash('sha256')
+      .update(`${user.id}\0${method}\0${idem}`).digest('hex');
+    const requestHash = createHash('sha256')
+      .update(stableStringify(stripTransportKeys(params))).digest('hex');
+    const existing = this.one(
+      'SELECT request_hash, response FROM idempotency_keys WHERE scope_key = ? AND expires_at > ?',
+      scopeKey, nowIso());
+    if (existing) {
+      if (String(existing.request_hash) !== requestHash) {
+        throw new ApiError('Idempotency key was already used with a different request.', 'IDEMPOTENCY_CONFLICT');
+      }
+      return JSON.parse(String(existing.response));
     }
-    const result = await this.dispatch(method, params);
-    if (idem && mutating) {
-      this.run('INSERT OR IGNORE INTO idempotency_keys(key,method,response,created_at) VALUES(?,?,?,?)',
-        idem, method, JSON.stringify(result ?? null), nowIso());
+    const result = await this.dispatch(method, params, ctx);
+    if (!containsToken(result)) {
+      const now = Date.now();
+      this.run(
+        `INSERT OR REPLACE INTO idempotency_keys
+           (scope_key,key,user_id,method,request_hash,response,created_at,expires_at)
+         VALUES(?,?,?,?,?,?,?,?)`,
+        scopeKey, idem, user.id, method, requestHash, JSON.stringify(result ?? null),
+        new Date(now).toISOString(), new Date(now + 72 * 3600_000).toISOString());
+      this.pruneIdempotencyKeys();
     }
     return result;
+  }
+
+  private pruneIdempotencyKeys(): void {
+    try {
+      this.run('DELETE FROM idempotency_keys WHERE expires_at <= ?', nowIso());
+      // Size cap: keep the newest 5000 entries.
+      this.run(`DELETE FROM idempotency_keys WHERE scope_key IN
+        (SELECT scope_key FROM idempotency_keys ORDER BY created_at DESC LIMIT -1 OFFSET 5000)`);
+    } catch { /* cache maintenance must never break a request */ }
   }
 
   private authenticate(token: unknown): Row {
     if (typeof token !== 'string' || !token) throw new ApiError('Not signed in', 'UNAUTHORIZED');
     const row = this.one(
-      `SELECT u.*, r.name AS role_name, r.permissions AS permissions, s.expires_at AS session_expires
+      `SELECT u.*, r.name AS role_name, r.permissions AS permissions, r.is_owner AS role_is_owner, s.expires_at AS session_expires
        FROM sessions s JOIN users u ON u.id = s.user_id JOIN roles r ON r.id = u.role_id
        WHERE s.token = ? AND u.active = 1 AND u.deleted_at IS NULL`, token);
     if (!row) throw new ApiError('Session is invalid. Please sign in again.', 'UNAUTHORIZED');
@@ -219,16 +338,16 @@ export class ZorvianService {
   }
 
   // ---------- routing ----------
-  private async route(method: string, p: Params, user: Row | null): Promise<unknown> {
+  private async route(method: string, p: Params, user: Row | null, ctx: DispatchContext = {}): Promise<unknown> {
     const [prefix, action] = method.split('.');
     if (ENTITIES[prefix] && ['list', 'get', 'create', 'update', 'delete'].includes(action)) {
       return this.genericCrud(prefix, action, p, user);
     }
     switch (method) {
-      case 'system.status': return this.systemStatus();
+      case 'system.status': return this.systemStatus(ctx, p);
       case 'system.activate': return this.activate(p);
       case 'system.setupBusiness': return this.setupBusiness(p);
-      case 'auth.login': return this.login(p);
+      case 'auth.login': return this.login(p, ctx);
       case 'auth.logout': this.run('DELETE FROM sessions WHERE token = ?', p._token); return { ok: true };
       case 'auth.me': return this.publicUser(user as Row);
       case 'auth.changePassword': return this.changePassword(p, user as Row);
@@ -270,16 +389,16 @@ export class ZorvianService {
       case 'users.list': return pubAll(this.all(
         `SELECT u.id,u.username,u.name,u.role_id,u.active,u.created_at,r.name AS role_name
          FROM users u JOIN roles r ON r.id=u.role_id WHERE u.deleted_at IS NULL ORDER BY u.name`));
-      case 'users.create': return this.userCreate(p);
-      case 'users.update': return this.userUpdate(p);
+      case 'users.create': return this.userCreate(p, user as Row);
+      case 'users.update': return this.userUpdate(p, user as Row);
       case 'users.delete': return this.userDelete(p, user as Row);
       case 'roles.list': return pubAll(this.all('SELECT * FROM roles ORDER BY is_system DESC, name'));
-      case 'roles.create': return this.roleUpsert(p, true);
-      case 'roles.update': return this.roleUpsert(p, false);
-      case 'roles.delete': return this.roleDelete(p);
+      case 'roles.create': return this.roleUpsert(p, true, user as Row);
+      case 'roles.update': return this.roleUpsert(p, false, user as Row);
+      case 'roles.delete': return this.roleDelete(p, user as Row);
       case 'settings.get': return this.settingsGet();
       case 'settings.update': return this.settingsUpdate(p);
-      case 'backup.create': return this.backupCreate(p);
+      case 'backup.create': return this.backupCreate(p, ctx);
       case 'backup.list': return pubAll(this.all('SELECT * FROM backups ORDER BY created_at DESC'));
       case 'backup.restore': return this.backupRestore(p);
       case 'lan.startHost': return this.lanStart(p);
@@ -297,23 +416,41 @@ export class ZorvianService {
   }
 
   // ---------- system / auth ----------
-  private async systemStatus(): Promise<unknown> {
-    const dev = await this.device();
+  private async systemStatus(ctx: DispatchContext = {}, p: Params = {}): Promise<unknown> {
     const lic = await this.licenseState();
     const biz = this.business();
+    const version = this.opts.version ?? '0.1.0';
+    if (ctx.viaLan) {
+      // SECURITY (M2): over the LAN, unauthenticated callers learn only that
+      // this is a Zorvian host and whether it is licensed/set up. Business
+      // identity, license payload and device components require a session.
+      let authed = false;
+      try { this.authenticate(p._token); authed = true; } catch { authed = false; }
+      if (!authed) {
+        return { licensed: lic.licensed, needsSetup: !biz, version, mode: 'host' };
+      }
+      return {
+        licensed: lic.licensed, needsSetup: !biz, version, mode: 'host',
+        business: biz ? pub(biz) : null,
+        license: lic.payload ? {
+          businessName: lic.payload.businessName, type: lic.payload.type,
+          expiresAt: lic.payload.expiresAt,
+        } : null,
+      };
+    }
+    // Local IPC (this PC's own renderer): the activation screen needs the
+    // full ZDEV1 device token pre-license, and the login/setup screens need
+    // business + needsSetup. Device component hashes are not exposed.
+    const dev = await this.device();
     return {
       licensed: lic.licensed, license: lic.payload, licenseReason: lic.reason,
-      // deviceId is the full ZDEV1 token the owner pastes into the License
-      // Generator (carries component hashes for fuzzy matching).
       deviceId: this.opts.encodeDeviceId ? this.opts.encodeDeviceId(dev) : dev.fingerprint,
-      deviceFingerprint: dev.fingerprint,
       deviceDisplayId: this.opts.formatDeviceId ? this.opts.formatDeviceId(dev.fingerprint) : dev.fingerprint,
-      deviceComponents: dev.components,
       developmentKeyWarning: this.opts.isUsingDevelopmentPublicKey
         ? this.opts.isUsingDevelopmentPublicKey() : false,
       mode: this.mode, hostUrl: this.hostUrl,
       business: biz ? pub(biz) : null, needsSetup: !biz,
-      version: this.opts.version ?? '0.1.0',
+      version,
     };
   }
 
@@ -355,10 +492,10 @@ export class ZorvianService {
         bizId, businessName, optString(p.ownerName) ?? '', optString(p.phone), optString(p.email),
         optString(p.address), optString(p.logo), nowIso(), nowIso());
       for (const role of SEED_ROLES) {
-        this.run('INSERT OR IGNORE INTO roles(id,name,permissions,is_system,created_at) VALUES(?,?,?,?,?)',
-          id(), role.name, JSON.stringify(role.permissions), 1, nowIso());
+        this.run('INSERT OR IGNORE INTO roles(id,name,permissions,is_system,is_owner,created_at) VALUES(?,?,?,?,?,?)',
+          id(), role.name, JSON.stringify(role.permissions), 1, role.name === 'Owner' ? 1 : 0, nowIso());
       }
-      const owner = this.one("SELECT id FROM roles WHERE name = 'Owner'") as Row;
+      const owner = this.one('SELECT id FROM roles WHERE is_owner = 1') as Row;
       this.run('INSERT INTO users(id,username,password_hash,name,role_id,active,created_at) VALUES(?,?,?,?,?,1,?)',
         id(), adminUsername, hashPassword(adminPassword), optString(p.ownerName) ?? 'Owner', owner.id, nowIso());
       const accounts: [string, string][] = [['Cash', 'cash'], ['Bank', 'bank'], ['bKash', 'mobile_banking'],
@@ -378,7 +515,8 @@ export class ZorvianService {
       const defaults: Record<string, unknown> = {
         currency: 'BDT', currencySymbol: '৳', dateFormat: 'DD/MM/YYYY', theme: 'light',
         printHeader: '', printFooter: 'Thank you for your order.', returnPolicy: '',
-        lowStockThreshold: 5, backupDir: '', autoBackup: false, valuationMethod: 'fifo',
+        lowStockThreshold: 5, backupDir: '', autoBackup: false,
+        autoBackupIntervalHours: 24, autoBackupKeep: 14,
       };
       for (const [k, v] of Object.entries(defaults)) this.setSetting(k, JSON.stringify(v));
       this.setSetting('order_seq', '0'); this.setSetting('customer_seq', '0');
@@ -389,19 +527,49 @@ export class ZorvianService {
 
   private publicUser(u: Row): Row {
     return { id: u.id, username: u.username, name: u.name, roleId: u.role_id,
-      roleName: u.role_name, permissions: u.permissions, active: u.active };
+      roleName: u.role_name, isOwner: Number(u.role_is_owner) === 1,
+      permissions: u.permissions, active: u.active };
   }
-  private login(p: Params): unknown {
+  private login(p: Params, ctx: DispatchContext = {}): unknown {
     const username = reqString(p.username, 'username').toLowerCase();
     const password = reqString(p.password, 'password');
+    // SECURITY (M3): per-username+source throttling. 5 failures locks that
+    // source for 5 minutes, doubling per further failure (cap 60 min). The
+    // lock is scoped by source so a LAN attacker cannot lock out the local
+    // PC, and it persists across restarts (login_attempts table).
+    const source = (ctx.remoteAddress ?? 'local').replace(/^::ffff:/, '');
+    const attempt = this.one(
+      'SELECT failures, locked_until FROM login_attempts WHERE username = ? AND source = ?',
+      username, source);
+    if (attempt?.locked_until && new Date(String(attempt.locked_until)).getTime() > Date.now()) {
+      const mins = Math.max(1, Math.ceil(
+        (new Date(String(attempt.locked_until)).getTime() - Date.now()) / 60_000));
+      this.audit(null, 'auth.login.locked', 'user', undefined, { username, source });
+      throw new ApiError(
+        `Too many failed sign-in attempts. Try again in ${mins} minute${mins === 1 ? '' : 's'}.`,
+        'LOGIN_LOCKED');
+    }
     const row = this.one(
-      `SELECT u.*, r.name AS role_name, r.permissions FROM users u JOIN roles r ON r.id=u.role_id
+      `SELECT u.*, r.name AS role_name, r.permissions, r.is_owner AS role_is_owner
+       FROM users u JOIN roles r ON r.id=u.role_id
        WHERE u.username = ? AND u.deleted_at IS NULL`, username);
     if (!row || !verifyPassword(password, String(row.password_hash))) {
-      this.audit(row?.id ?? null, 'auth.login.failed', 'user', row?.id, { username });
+      const failures = Number(attempt?.failures ?? 0) + 1;
+      const lockMinutes = failures >= 5 ? Math.min(60, 5 * 2 ** (failures - 5)) : 0;
+      const lockedUntil = lockMinutes
+        ? new Date(Date.now() + lockMinutes * 60_000).toISOString() : null;
+      this.run(
+        `INSERT INTO login_attempts(username,source,failures,locked_until,last_failed_at)
+         VALUES(?,?,?,?,?)
+         ON CONFLICT(username,source) DO UPDATE SET failures=excluded.failures,
+           locked_until=excluded.locked_until, last_failed_at=excluded.last_failed_at`,
+        username, source, failures, lockedUntil, nowIso());
+      this.audit(row?.id ?? null, 'auth.login.failed', 'user', row?.id,
+        { username, source, failures, lockedUntil });
       throw new ApiError('Invalid username or password.', 'INVALID_CREDENTIALS');
     }
     if (!row.active) throw new ApiError('This user account is disabled.', 'USER_DISABLED');
+    this.run('DELETE FROM login_attempts WHERE username = ? AND source = ?', username, source);
     const token = newToken();
     const expires = new Date(Date.now() + 24 * 3600 * 1000).toISOString();
     this.run('INSERT INTO sessions(token,user_id,created_at,expires_at,last_seen_at) VALUES(?,?,?,?,?)',
@@ -710,17 +878,27 @@ export class ZorvianService {
     purchaseId?: string | null; amount: number; method: string; accountId?: string | null;
     note?: string | null; date: string; userId: string | null; refType?: string; refId?: string | null;
     ledgerCategory: string;
+    /** Non-cash credit (e.g. exchange value applied as advance): the payment
+     *  row settles order due, but no money moves, so no account/ledger entry
+     *  is posted — posting one would double-count cash already received. */
+    nonCash?: boolean;
+    /** Refunds settle returned value, they do not un-pay the order: leaving
+     *  paid_paisa untouched keeps customer due = total - paid correct after
+     *  a partial return/exchange instead of resurrecting a phantom due. */
+    affectsOrderPaid?: boolean;
   }): string {
     const payId = id();
-    const accountId = opts.accountId ?? this.defaultAccountId(opts.method);
+    const accountId = opts.nonCash ? null : (opts.accountId ?? this.defaultAccountId(opts.method));
     this.run(`INSERT INTO payments(id,direction,party_type,party_id,order_id,purchase_id,amount_paisa,method,account_id,note,date,ref_type,ref_id,user_id,created_at)
               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       payId, opts.direction, opts.partyType, opts.partyId ?? null, opts.orderId ?? null,
       opts.purchaseId ?? null, opts.amount, opts.method, accountId, opts.note ?? null, opts.date,
       opts.refType ?? null, opts.refId ?? null, opts.userId, nowIso());
-    this.postLedger(opts.direction, opts.amount, accountId, opts.ledgerCategory,
-      opts.refType ?? 'payment', opts.refId ?? payId, opts.note ?? null, opts.date, opts.userId);
-    if (opts.orderId) {
+    if (!opts.nonCash) {
+      this.postLedger(opts.direction, opts.amount, accountId, opts.ledgerCategory,
+        opts.refType ?? 'payment', opts.refId ?? payId, opts.note ?? null, opts.date, opts.userId);
+    }
+    if (opts.orderId && opts.affectsOrderPaid !== false) {
       this.run('UPDATE orders SET paid_paisa = paid_paisa + ? WHERE id = ?',
         opts.direction === 'in' ? opts.amount : -opts.amount, opts.orderId);
     }
@@ -1450,18 +1628,65 @@ export class ZorvianService {
         this.recordPayment({ direction: 'out', partyType: 'customer', partyId: order.customer_id, orderId,
           amount: refund, method: optString(p.method) ?? 'cash', accountId: optString(p.accountId),
           note: `Refund for ${order.code}`, date, userId: user.id, refType: 'return', refId: returnId,
-          ledgerCategory: 'refund' });
+          ledgerCategory: 'refund', affectsOrderPaid: false });
       }
       let exchangeOrderId: string | null = null;
-      if (type === 'exchange' && Array.isArray(p.exchangeItems) && p.exchangeItems.length) {
-        const created = this.orderCreate({
-          customerId: order.customer_id, phone: order.phone, address: order.address,
-          items: p.exchangeItems, deliveryChargePaisa: intField(p.exchangeDeliveryChargePaisa, 'exchangeDeliveryChargePaisa', 0, 0),
-          advancePaisa: 0, paymentMethod: 'exchange', allowDuplicate: true,
-          notes: `Exchange for ${order.code}`,
-        }, user) as Row;
-        exchangeOrderId = String(created.id);
-        this.run('UPDATE returns SET exchange_order_id=? WHERE id=?', exchangeOrderId, returnId);
+      let exchangeAdvance = 0, exchangeOffset = 0, exchangeRemainderRefund = 0;
+      if (type === 'exchange') {
+        // The returned value is customer credit, not new cash: the customer
+        // already paid (or still owes) for the original order, and revenue
+        // is netted via returns.value in financials(). So the credit is
+        // applied as a NON-CASH advance on the replacement order (no ledger
+        // entry — posting cash-in would double-count money already held).
+        // Any credit left after covering the replacement first offsets what
+        // the customer still owes on the original order; only a true surplus
+        // is refunded in cash. Total credit allocated never exceeds
+        // value - refund already paid out above.
+        let credit = Math.max(0, value - refund);
+        if (Array.isArray(p.exchangeItems) && p.exchangeItems.length) {
+          const created = this.orderCreate({
+            customerId: order.customer_id, phone: order.phone, address: order.address,
+            items: p.exchangeItems, deliveryChargePaisa: intField(p.exchangeDeliveryChargePaisa, 'exchangeDeliveryChargePaisa', 0, 0),
+            advancePaisa: 0, paymentMethod: 'exchange', allowDuplicate: true,
+            notes: `Exchange for ${order.code}`,
+          }, user) as Row;
+          exchangeOrderId = String(created.id);
+          this.run('UPDATE returns SET exchange_order_id=? WHERE id=?', exchangeOrderId, returnId);
+          exchangeAdvance = Math.min(credit, Number(created.total_paisa));
+          credit -= exchangeAdvance;
+          if (exchangeAdvance > 0) {
+            this.recordPayment({ direction: 'in', partyType: 'customer', partyId: order.customer_id,
+              orderId: exchangeOrderId, amount: exchangeAdvance, method: 'exchange_credit',
+              note: `Exchange credit from ${order.code}`, date, userId: user.id,
+              refType: 'return', refId: returnId, ledgerCategory: 'exchange_credit', nonCash: true });
+            this.run(`UPDATE orders SET advance_paisa=?, payment_method=? WHERE id=?`,
+              exchangeAdvance,
+              exchangeAdvance >= Number(created.total_paisa) ? 'exchange' : 'cod',
+              exchangeOrderId);
+          }
+        }
+        if (credit > 0) {
+          const fresh = this.orderRow(orderId);
+          const due = Math.max(0, Number(fresh.total_paisa) - Number(fresh.paid_paisa));
+          exchangeOffset = Math.min(credit, due);
+          credit -= exchangeOffset;
+          if (exchangeOffset > 0) {
+            this.recordPayment({ direction: 'in', partyType: 'customer', partyId: order.customer_id,
+              orderId, amount: exchangeOffset, method: 'exchange_credit',
+              note: `Exchange credit offset against ${order.code}`, date, userId: user.id,
+              refType: 'return', refId: returnId, ledgerCategory: 'exchange_credit', nonCash: true });
+          }
+        }
+        if (credit > 0) {
+          exchangeRemainderRefund = credit;
+          this.recordPayment({ direction: 'out', partyType: 'customer', partyId: order.customer_id,
+            orderId, amount: exchangeRemainderRefund, method: optString(p.method) ?? 'cash',
+            accountId: optString(p.accountId),
+            note: `Exchange surplus refund for ${order.code}`, date, userId: user.id,
+            refType: 'return', refId: returnId, ledgerCategory: 'refund', affectsOrderPaid: false });
+          this.run('UPDATE returns SET refund_paisa = refund_paisa + ? WHERE id=?',
+            exchangeRemainderRefund, returnId);
+        }
       }
       // Full return of every item flips the order to returned (revenue is
       // netted in reports via returns.value; status change here must not
@@ -1476,6 +1701,12 @@ export class ZorvianService {
       }
       const out = pub(this.one('SELECT * FROM returns WHERE id=?', returnId)) as Row;
       out.items = pubAll(this.all('SELECT * FROM return_items WHERE return_id=?', returnId));
+      if (type === 'exchange') {
+        out.exchangeAdvancePaisa = exchangeAdvance;
+        out.exchangeOffsetPaisa = exchangeOffset;
+        out.exchangeRemainderRefundPaisa = exchangeRemainderRefund;
+        out.exchangeOrder = exchangeOrderId ? this.orderGet(exchangeOrderId) : null;
+      }
       return out;
     });
   }
@@ -1545,6 +1776,11 @@ export class ZorvianService {
       Number((this.one(`SELECT COUNT(*) AS n FROM shipments WHERE status='delivered'
                          AND settlement_status!='settled' AND cod_amount_paisa>settled_amount_paisa`) as Row).n));
     push('failed_delivery', 'Returned parcels', byStatus.returned);
+    const autoErr = this.settingJson<{ at: string; message: string } | null>('autoBackupLastError', null);
+    if (autoErr?.message) {
+      notifications.push({ type: 'auto_backup_failed',
+        message: `Automatic backup failed: ${autoErr.message}`, count: 1 });
+    }
     return {
       from, to,
       totalSalesPaisa: fin.revenue, totalRevenuePaisa: fin.revenue,
@@ -1678,7 +1914,7 @@ export class ZorvianService {
         return mk(['date', 'order_code', 'method', 'amount_paisa'],
           this.all(`SELECT p.date, o.code AS order_code, p.method, p.amount_paisa FROM payments p
                     LEFT JOIN orders o ON o.id=p.order_id
-                    WHERE p.direction='in' AND p.party_type='customer' AND p.date BETWEEN ? AND ?
+                    WHERE p.direction='in' AND p.party_type='customer' AND p.method != 'exchange_credit' AND p.date BETWEEN ? AND ?
                     ORDER BY p.date`, from, to), ['amount_paisa']);
       case 'expenses': case 'expense':
         return mk(['date', 'category_name', 'amount_paisa', 'method', 'note'],
@@ -1744,15 +1980,85 @@ export class ZorvianService {
   }
 
   // ---------- users / roles / settings ----------
-  private userCreate(p: Params): unknown {
-    const data = (p.data ?? p) as Params;
-    const username = reqString(data.username, 'username').toLowerCase();
-    const password = reqString(data.password, 'password');
-    if (password.length < 6) throw new ApiError('Password must be at least 6 characters.');
+  // SECURITY (H4): privilege-escalation guards. Only an Owner (is_owner flag)
+  // may create/edit/delete Owner accounts or the Owner role; a non-Owner can
+  // never grant a role/permissions beyond their own, edit a user/role that
+  // outranks them, change their own role, or reset another user's password
+  // without users.manage.
+  private isOwnerActor(actor: Row): boolean { return Number(actor.role_is_owner) === 1; }
+  private parsePermissions(raw: unknown): Record<string, string[]> {
+    let obj: unknown = raw;
+    if (typeof raw === 'string') {
+      try { obj = JSON.parse(raw); } catch { throw new ApiError('Permissions must be valid JSON.'); }
+    }
+    if (Array.isArray(obj)) {
+      // Legacy stored form: ["module:action", ...]
+      const legacy: Record<string, string[]> = {};
+      for (const entry of obj) {
+        const [module, action] = String(entry).split(':');
+        if (!(MODULES as readonly string[]).includes(module) ||
+            !(ACTIONS as readonly string[]).includes(action)) {
+          throw new ApiError(`Unknown permission: ${String(entry)}`);
+        }
+        (legacy[module] ??= []).push(action);
+      }
+      return legacy;
+    }
+    if (!obj || typeof obj !== 'object') {
+      throw new ApiError('Permissions must be an object of module -> actions.');
+    }
+    const out: Record<string, string[]> = {};
+    for (const [module, actions] of Object.entries(obj as Record<string, unknown>)) {
+      if (!(MODULES as readonly string[]).includes(module)) {
+        throw new ApiError(`Unknown permission module: ${module}`);
+      }
+      const list = Array.isArray(actions) ? actions
+        : (actions && typeof actions === 'object'
+          ? Object.entries(actions as Record<string, unknown>).filter(([, v]) => v === true).map(([k]) => k)
+          : null);
+      if (!list) throw new ApiError(`Permissions for ${module} must be a list of actions.`);
+      for (const a of list) {
+        if (typeof a !== 'string' || !(ACTIONS as readonly string[]).includes(a)) {
+          throw new ApiError(`Unknown permission action: ${module}.${String(a)}`);
+        }
+      }
+      out[module] = [...new Set(list as string[])];
+    }
+    return out;
+  }
+  /** True when every permission in `perms` is also held by the actor. */
+  private permsWithinActor(actor: Row, perms: Record<string, string[]>): boolean {
+    if (this.isOwnerActor(actor)) return true;
+    let actorPerms: Record<string, string[]>;
+    try { actorPerms = this.parsePermissions(actor.permissions); } catch { return false; }
+    return Object.entries(perms).every(([module, actions]) =>
+      actions.every((action) => action === 'manage'
+        // hasPermission treats manage as a wildcard; require the literal grant.
+        ? (actorPerms[module] ?? []).includes('manage')
+        : hasPermission(actor.permissions, module, action)));
+  }
+  private assertCanGrantRole(actor: Row, role: Row): void {
+    if (Number(role.is_owner) === 1 && !this.isOwnerActor(actor)) {
+      throw new ApiError('Only the Owner can assign the Owner role.', 'FORBIDDEN');
+    }
+    if (!this.permsWithinActor(actor, this.parsePermissions(role.permissions))) {
+      throw new ApiError('You cannot assign a role with permissions beyond your own.', 'FORBIDDEN');
+    }
+  }
+  private roleByRef(data: Params): Row {
     const role = data.roleId
       ? this.one('SELECT * FROM roles WHERE id=?', data.roleId)
       : this.one('SELECT * FROM roles WHERE name=?', optString(data.roleName) ?? 'Sales Executive');
     if (!role) throw new ApiError('Role not found');
+    return role;
+  }
+  private userCreate(p: Params, actor: Row): unknown {
+    const data = (p.data ?? p) as Params;
+    const username = reqString(data.username, 'username').toLowerCase();
+    const password = reqString(data.password, 'password');
+    if (password.length < 6) throw new ApiError('Password must be at least 6 characters.');
+    const role = this.roleByRef(data);
+    this.assertCanGrantRole(actor, role);
     const userId = id();
     try {
       this.run('INSERT INTO users(id,username,password_hash,name,role_id,active,created_at) VALUES(?,?,?,?,?,1,?)',
@@ -1760,77 +2066,146 @@ export class ZorvianService {
     } catch { throw new ApiError('Username already exists'); }
     return { id: userId, username, name: optString(data.name) ?? username, roleId: role.id, roleName: role.name };
   }
-  private userUpdate(p: Params): unknown {
+  private userUpdate(p: Params, actor: Row): unknown {
     const userId = reqString(p.id, 'id');
     const data = (p.data ?? p) as Params;
-    const existing = this.one('SELECT * FROM users WHERE id=? AND deleted_at IS NULL', userId);
+    const existing = this.one(
+      `SELECT u.*, r.name AS role_name, r.permissions AS role_permissions, r.is_owner AS role_is_owner
+       FROM users u JOIN roles r ON r.id=u.role_id WHERE u.id=? AND u.deleted_at IS NULL`, userId);
     if (!existing) throw new ApiError('User not found');
-    if (data.name !== undefined) this.run('UPDATE users SET name=? WHERE id=?', optString(data.name) ?? existing.name, userId);
-    if (data.active !== undefined) this.run('UPDATE users SET active=? WHERE id=?', data.active ? 1 : 0, userId);
-    if (data.roleId || data.roleName) {
-      const role = data.roleId ? this.one('SELECT * FROM roles WHERE id=?', data.roleId)
-        : this.one('SELECT * FROM roles WHERE name=?', data.roleName);
-      if (!role) throw new ApiError('Role not found');
+    const actorIsOwner = this.isOwnerActor(actor);
+    if (Number(existing.role_is_owner) === 1 && !actorIsOwner) {
+      throw new ApiError('Only the Owner can edit an Owner account.', 'FORBIDDEN');
+    }
+    if (!actorIsOwner && userId !== actor.id &&
+        !this.permsWithinActor(actor, this.parsePermissions(existing.role_permissions))) {
+      throw new ApiError('You cannot edit a user whose role has permissions beyond your own.', 'FORBIDDEN');
+    }
+    if (data.roleId || optString(data.roleName)) {
+      if (!actorIsOwner && userId === actor.id) {
+        throw new ApiError('You cannot change your own role.', 'FORBIDDEN');
+      }
+      const role = this.roleByRef(data);
+      this.assertCanGrantRole(actor, role);
       this.run('UPDATE users SET role_id=? WHERE id=?', role.id, userId);
     }
     if (data.password) {
+      if (userId === actor.id && !actorIsOwner) {
+        throw new ApiError('Use Change Password to change your own password.', 'FORBIDDEN');
+      }
+      if (userId !== actor.id && !actorIsOwner && !hasPermission(actor.permissions, 'users', 'manage')) {
+        throw new ApiError('Only the Owner or a user manager can reset another user\'s password.', 'FORBIDDEN');
+      }
       if (String(data.password).length < 6) throw new ApiError('Password must be at least 6 characters.');
       this.run('UPDATE users SET password_hash=? WHERE id=?', hashPassword(String(data.password)), userId);
       this.run('DELETE FROM sessions WHERE user_id=?', userId);
+      this.run('DELETE FROM login_attempts WHERE username = ?', existing.username);
+    }
+    if (data.name !== undefined) this.run('UPDATE users SET name=? WHERE id=?', optString(data.name) ?? existing.name, userId);
+    if (data.active !== undefined) {
+      if (!actorIsOwner && userId === actor.id && !data.active) {
+        throw new ApiError('You cannot disable your own account.', 'FORBIDDEN');
+      }
+      this.run('UPDATE users SET active=? WHERE id=?', data.active ? 1 : 0, userId);
+      if (!data.active) this.run('DELETE FROM sessions WHERE user_id=?', userId);
     }
     const row = this.one(`SELECT u.id,u.username,u.name,u.role_id,u.active,r.name AS role_name
                           FROM users u JOIN roles r ON r.id=u.role_id WHERE u.id=?`, userId);
     return pub(row);
   }
-  private userDelete(p: Params, user: Row): unknown {
+  private userDelete(p: Params, actor: Row): unknown {
     const userId = reqString(p.id, 'id');
-    if (userId === user.id) throw new ApiError('You cannot delete your own account.');
-    const target = this.one(`SELECT u.*, r.name AS role_name FROM users u JOIN roles r ON r.id=u.role_id
-                             WHERE u.id=? AND u.deleted_at IS NULL`, userId);
+    if (userId === actor.id) throw new ApiError('You cannot delete your own account.');
+    const target = this.one(
+      `SELECT u.*, r.name AS role_name, r.permissions AS role_permissions, r.is_owner AS role_is_owner
+       FROM users u JOIN roles r ON r.id=u.role_id WHERE u.id=? AND u.deleted_at IS NULL`, userId);
     if (!target) throw new ApiError('User not found');
-    if (target.role_name === 'Owner') {
+    if (Number(target.role_is_owner) === 1) {
+      if (!this.isOwnerActor(actor)) {
+        throw new ApiError('Only the Owner can delete an Owner account.', 'FORBIDDEN');
+      }
       const owners = this.one(`SELECT COUNT(*) AS n FROM users u JOIN roles r ON r.id=u.role_id
-                               WHERE r.name='Owner' AND u.deleted_at IS NULL AND u.active=1`) as Row;
+                               WHERE r.is_owner=1 AND u.deleted_at IS NULL AND u.active=1`) as Row;
       if (Number(owners.n) <= 1) throw new ApiError('Cannot delete the last Owner account.');
+    } else if (!this.permsWithinActor(actor, this.parsePermissions(target.role_permissions))) {
+      throw new ApiError('You cannot delete a user whose role has permissions beyond your own.', 'FORBIDDEN');
     }
     this.run('UPDATE users SET deleted_at=?, active=0 WHERE id=?', nowIso(), userId);
     this.run('DELETE FROM sessions WHERE user_id=?', userId);
     return { ok: true, id: userId };
   }
-  private roleUpsert(p: Params, create: boolean): unknown {
+  private roleUpsert(p: Params, create: boolean, actor: Row): unknown {
     const data = (p.data ?? p) as Params;
-    const permissions = typeof data.permissions === 'string' ? data.permissions
-      : JSON.stringify(data.permissions ?? {});
+    const name = optString(data.name);
+    if (name && name.toLowerCase() === 'owner') {
+      throw new ApiError('The name "Owner" is reserved for the system Owner role.', 'FORBIDDEN');
+    }
     if (create) {
+      const perms = this.parsePermissions(data.permissions ?? {});
+      if (!this.permsWithinActor(actor, perms)) {
+        throw new ApiError('You cannot create a role with permissions beyond your own.', 'FORBIDDEN');
+      }
       const roleId = id();
       try {
-        this.run('INSERT INTO roles(id,name,permissions,is_system,created_at) VALUES(?,?,?,0,?)',
-          roleId, reqString(data.name, 'name'), permissions, nowIso());
+        this.run('INSERT INTO roles(id,name,permissions,is_system,is_owner,created_at) VALUES(?,?,?,0,0,?)',
+          roleId, reqString(data.name, 'name'), JSON.stringify(perms), nowIso());
       } catch { throw new ApiError('A role with this name already exists'); }
       return pub(this.one('SELECT * FROM roles WHERE id=?', roleId));
     }
     const roleId = reqString(p.id, 'id');
     const existing = this.one('SELECT * FROM roles WHERE id=?', roleId);
     if (!existing) throw new ApiError('Role not found');
-    if (existing.name === 'Owner') throw new ApiError('The Owner role always has full permissions and cannot be edited.');
+    if (Number(existing.is_owner) === 1) {
+      throw new ApiError('The Owner role always has full permissions and cannot be edited.', 'FORBIDDEN');
+    }
+    if (!this.permsWithinActor(actor, this.parsePermissions(existing.permissions))) {
+      throw new ApiError('You cannot edit a role with permissions beyond your own.', 'FORBIDDEN');
+    }
+    let permissions = String(existing.permissions);
+    if (data.permissions !== undefined) {
+      const perms = this.parsePermissions(data.permissions);
+      if (!this.permsWithinActor(actor, perms)) {
+        throw new ApiError('You cannot grant permissions beyond your own.', 'FORBIDDEN');
+      }
+      permissions = JSON.stringify(perms);
+    }
     this.run('UPDATE roles SET name=?, permissions=? WHERE id=?',
-      optString(data.name) ?? existing.name, data.permissions !== undefined ? permissions : existing.permissions, roleId);
+      name ?? existing.name, permissions, roleId);
     return pub(this.one('SELECT * FROM roles WHERE id=?', roleId));
   }
-  private roleDelete(p: Params): unknown {
+  private roleDelete(p: Params, actor: Row): unknown {
     const roleId = reqString(p.id, 'id');
     const role = this.one('SELECT * FROM roles WHERE id=?', roleId);
     if (!role) throw new ApiError('Role not found');
-    if (role.is_system) throw new ApiError('System roles cannot be deleted.');
+    if (role.is_system || Number(role.is_owner) === 1) {
+      throw new ApiError('System roles cannot be deleted.');
+    }
+    if (!this.permsWithinActor(actor, this.parsePermissions(role.permissions))) {
+      throw new ApiError('You cannot delete a role with permissions beyond your own.', 'FORBIDDEN');
+    }
     const inUse = this.one('SELECT COUNT(*) AS n FROM users WHERE role_id=? AND deleted_at IS NULL', roleId) as Row;
     if (Number(inUse.n) > 0) throw new ApiError('Role is assigned to users and cannot be deleted.');
     this.run('DELETE FROM roles WHERE id=?', roleId);
     return { ok: true, id: roleId };
   }
+  // SECURITY (M1): only these keys may be written via settings.update.
+  // Licensing state (license_key/license_payload/bound_business_id), sequence
+  // counters, LAN host port and internal auto-backup bookkeeping are never
+  // writable through the API, and arbitrary keys are rejected outright.
+  private static readonly WRITABLE_SETTINGS = new Set([
+    'currency', 'currencySymbol', 'dateFormat', 'timeFormat', 'decimalPrecision',
+    'theme', 'printHeader', 'printFooter', 'headerText', 'footerText',
+    'returnPolicy', 'printFontSize', 'printAlignment', 'printMarginMm',
+    'thermalWidth', 'lowStockThreshold', 'backupDir', 'autoBackup',
+    'autoBackupIntervalHours', 'autoBackupKeep',
+    // Business-profile fields (also mirrored onto the businesses row):
+    'businessName', 'name', 'ownerName', 'phone', 'email', 'website', 'logo', 'address',
+  ]);
   private settingsGet(): unknown {
     const out: Row = {};
     for (const r of this.all('SELECT key, value FROM settings')) {
-      if (['license_key', 'license_payload', 'bound_business_id', 'order_seq', 'customer_seq'].includes(String(r.key))) continue;
+      // Only allowlisted keys are exposed (never license/internal state).
+      if (!ZorvianService.WRITABLE_SETTINGS.has(String(r.key))) continue;
       try { out[String(r.key)] = JSON.parse(String(r.value)); } catch { out[String(r.key)] = r.value; }
     }
     out.business = this.business() ? pub(this.business()) : null;
@@ -1838,9 +2213,34 @@ export class ZorvianService {
   }
   private settingsUpdate(p: Params): unknown {
     const data = (p.data ?? p) as Params;
+    // FIFO is the only valuation method implemented; refuse to store a
+    // setting that would advertise behaviour the core does not have.
+    if (data.valuationMethod !== undefined && data.valuationMethod !== 'fifo') {
+      throw new ApiError('Only FIFO inventory valuation is supported.');
+    }
+    for (const k of Object.keys(data)) {
+      if (['_token', '_idem', 'business', 'valuationMethod'].includes(k)) continue;
+      if (!ZorvianService.WRITABLE_SETTINGS.has(k)) {
+        throw new ApiError(`Setting is not writable: ${k}`, 'FORBIDDEN');
+      }
+    }
+    if (data.autoBackupIntervalHours !== undefined &&
+        !(typeof data.autoBackupIntervalHours === 'number' && data.autoBackupIntervalHours > 0)) {
+      throw new ApiError('autoBackupIntervalHours must be a positive number');
+    }
+    if (data.autoBackupKeep !== undefined &&
+        !(Number.isInteger(data.autoBackupKeep) && (data.autoBackupKeep as number) >= 1)) {
+      throw new ApiError('autoBackupKeep must be a positive integer');
+    }
+    if (data.backupDir !== undefined && typeof data.backupDir !== 'string') {
+      throw new ApiError('backupDir must be a string');
+    }
+    if (data.autoBackup !== undefined && typeof data.autoBackup !== 'boolean') {
+      throw new ApiError('autoBackup must be a boolean');
+    }
     tx(this.db, () => {
       for (const [k, v] of Object.entries(data)) {
-        if (['_token', '_idem', 'business', 'license_key'].includes(k)) continue;
+        if (!ZorvianService.WRITABLE_SETTINGS.has(k)) continue;
         this.setSetting(k, JSON.stringify(v));
       }
       const biz = (data.business ?? data) as Params;
@@ -1857,17 +2257,49 @@ export class ZorvianService {
           nowIso(), existing.id);
       }
     });
+    // Enabling auto-backup takes effect immediately if a run is due
+    // (failures are captured inside, never thrown to the caller).
+    if (this.settingJson<boolean>('autoBackup', false)) this.runAutoBackupIfDue();
     return this.settingsGet();
   }
 
   // ---------- backup / restore ----------
-  private backupCreate(p: Params): unknown {
-    const dir = optString(p.dir) ?? optString(JSON.parse(this.setting('backupDir') ?? '""')) ??
-      path.join(this.opts.dataDir, 'backups');
+  private backupDir(): string {
+    const configured = this.settingJson<string>('backupDir', '');
+    return configured && configured.trim() ? configured.trim()
+      : path.join(this.opts.dataDir, 'backups');
+  }
+  /** Remove live credentials from a backup copy and VACUUM so the deleted
+   *  pages (session tokens, cached responses, login state) are not merely
+   *  marked free but physically gone from the file (SECURITY_REVIEW H5). */
+  private purgeSecretsFromBackupFile(file: string): void {
+    const copy = new DatabaseSync(file);
+    try {
+      const tables = new Set((copy.prepare(
+        "SELECT name FROM sqlite_master WHERE type='table'").all() as Row[])
+        .map((r) => String(r.name)));
+      for (const t of ['sessions', 'idempotency_keys', 'login_attempts']) {
+        if (tables.has(t)) copy.exec(`DELETE FROM ${t}`);
+      }
+      copy.exec('VACUUM');
+    } finally { copy.close(); }
+  }
+
+  /** Create one verified backup file. Throws on failure. */
+  private createBackup(dir: string, prefix: string): Row {
     fs.mkdirSync(dir, { recursive: true });
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-    const file = path.join(dir, `zorvian-backup-${stamp}.db`);
+    let file = path.join(dir, `${prefix}-${stamp}.db`);
+    for (let n = 1; fs.existsSync(file); n++) {
+      file = path.join(dir, `${prefix}-${stamp}-${n}.db`);
+    }
     this.db.exec(`VACUUM INTO '${file.replace(/'/g, "''")}'`);
+    try {
+      this.purgeSecretsFromBackupFile(file);
+    } catch (err) {
+      try { fs.rmSync(file); } catch { /* ignore */ }
+      throw err;
+    }
     const check = this.verifyBackupFile(file);
     const sha = createHash('sha256').update(fs.readFileSync(file)).digest('hex');
     const size = fs.statSync(file).size;
@@ -1877,6 +2309,114 @@ export class ZorvianService {
     if (!check.ok) throw new ApiError(`Backup created but integrity check failed: ${check.detail}`);
     return { id: backupId, path: file, sizeBytes: size, sha256: sha, verified: true };
   }
+  private backupCreate(p: Params, ctx: DispatchContext = {}): unknown {
+    // SECURITY (H5): backups are host-local only. A LAN caller must not be
+    // able to write a full database copy to an arbitrary host directory.
+    // (lan.ts also blocklists backup.create; this is defence in depth.)
+    if (ctx.viaLan) {
+      throw new ApiError('Backups can only be created on the host PC itself.', 'FORBIDDEN');
+    }
+    return this.createBackup(optString(p.dir) ?? this.backupDir(), 'zorvian-backup');
+  }
+
+  /**
+   * Delete all but the newest `keep` automatic backups in `dir`.
+   * Only files this app created as auto-backups (zorvian-auto-backup-*.db)
+   * are ever touched; manual backups and unrelated files are preserved.
+   * Returns the deleted file paths.
+   */
+  rotateAutoBackups(dir: string, keep: number): string[] {
+    const keepN = Math.max(1, Math.min(365, Math.floor(keep) || 14));
+    let names: string[];
+    try { names = fs.readdirSync(dir); } catch { return []; }
+    const autos = names
+      .filter((n) => /^zorvian-auto-backup-.*\.db$/.test(n))
+      .map((n) => {
+        const full = path.join(dir, n);
+        let mtime = 0;
+        try { mtime = fs.statSync(full).mtimeMs; } catch { /* vanished */ }
+        return { name: n, full, mtime };
+      })
+      .sort((a, b) => b.mtime - a.mtime || b.name.localeCompare(a.name));
+    const deleted: string[] = [];
+    for (const old of autos.slice(keepN)) {
+      try {
+        fs.rmSync(old.full);
+        this.run('DELETE FROM backups WHERE path = ?', old.full);
+        deleted.push(old.full);
+      } catch { /* a locked/vanished file must not break rotation */ }
+    }
+    return deleted;
+  }
+
+  /**
+   * Run a scheduled backup if enabled and due. Never throws: failures are
+   * audited and surfaced as a dashboard notification instead of crashing
+   * the app. LAN clients never auto-backup (the host owns the database).
+   */
+  runAutoBackupIfDue(now: Date = new Date()): Row {
+    if (this.autoBackupRunning) return { ran: false, reason: 'already-running' };
+    if (this.mode === 'client') return { ran: false, reason: 'lan-client' };
+    if (!this.business()) return { ran: false, reason: 'not-set-up' };
+    if (!this.settingJson<boolean>('autoBackup', false)) return { ran: false, reason: 'disabled' };
+    const minutesSetting = this.settingJson<number | null>('autoBackupIntervalMinutes', null);
+    const intervalMs = minutesSetting && minutesSetting > 0
+      ? Math.max(1, minutesSetting) * 60_000
+      : Math.max(0.01, this.settingJson<number>('autoBackupIntervalHours', 24) || 24) * 3600_000;
+    const lastRun = this.settingJson<string | null>('autoBackupLastRunAt', null);
+    if (lastRun && now.getTime() - new Date(lastRun).getTime() < intervalMs) {
+      return { ran: false, reason: 'not-due' };
+    }
+    this.autoBackupRunning = true;
+    try {
+      const dir = this.backupDir();
+      const backup = this.createBackup(dir, 'zorvian-auto-backup');
+      const keep = this.settingJson<number>('autoBackupKeep', 14);
+      const deleted = this.rotateAutoBackups(dir, keep);
+      this.setSetting('autoBackupLastRunAt', JSON.stringify(now.toISOString()));
+      this.run("DELETE FROM settings WHERE key = 'autoBackupLastError'");
+      this.audit(null, 'backup.auto', 'backup', String(backup.id),
+        { path: backup.path, rotated: deleted.length });
+      return { ran: true, path: backup.path, rotated: deleted.length };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      try {
+        this.setSetting('autoBackupLastError',
+          JSON.stringify({ at: now.toISOString(), message }));
+      } catch { /* DB itself may be the problem; audit below is best-effort */ }
+      this.audit(null, 'backup.auto.failed', 'backup', undefined, { message });
+      return { ran: false, reason: 'failed', error: message };
+    } finally {
+      this.autoBackupRunning = false;
+    }
+  }
+
+  /** Start the periodic auto-backup check (settings are re-read each tick,
+   *  so enabling/disabling in Settings takes effect without a restart). */
+  startAutoBackup(checkIntervalMs = 60_000): void {
+    if (this.autoBackupTimer) return;
+    const tick = (): void => {
+      try { this.runAutoBackupIfDue(); } catch { /* runAutoBackupIfDue never throws; belt and braces */ }
+    };
+    tick();
+    this.autoBackupTimer = setInterval(tick, Math.max(1000, checkIntervalMs));
+    this.autoBackupTimer.unref?.();
+  }
+  stopAutoBackup(): void {
+    if (this.autoBackupTimer) { clearInterval(this.autoBackupTimer); this.autoBackupTimer = null; }
+  }
+
+  /** Core tables every Zorvian database (schema v1+) must contain. */
+  private static readonly REQUIRED_TABLES = [
+    'businesses', 'settings', 'roles', 'users', 'sessions', 'categories',
+    'suppliers', 'products', 'product_variants', 'product_images',
+    'stock_layers', 'stock_movements', 'customers', 'accounts', 'purchases',
+    'purchase_items', 'couriers', 'orders', 'order_items',
+    'order_status_history', 'payments', 'ledger_entries', 'expense_categories',
+    'income_categories', 'expenses', 'income', 'shipments', 'settlements',
+    'settlement_items', 'returns', 'return_items', 'employees', 'notes',
+    'audit_log', 'backups', 'idempotency_keys',
+  ];
   private verifyBackupFile(file: string): { ok: boolean; detail: string } {
     if (!fs.existsSync(file)) return { ok: false, detail: 'File does not exist' };
     let db: DatabaseSync | null = null;
@@ -1886,9 +2426,17 @@ export class ZorvianService {
       const result = String(Object.values(integrity)[0]);
       if (result !== 'ok') return { ok: false, detail: `integrity_check: ${result}` };
       const version = Number((db.prepare('PRAGMA user_version').get() as Row).user_version);
-      if (version > SCHEMA_VERSION) return { ok: false, detail: `Backup schema v${version} is newer than this app (v${SCHEMA_VERSION})` };
-      const tables = db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table' AND name='orders'").get() as Row;
-      if (Number(tables.n) === 0) return { ok: false, detail: 'Not a Zorvian database (orders table missing)' };
+      if (version < 1 || version > SCHEMA_VERSION) {
+        return { ok: false, detail: `Backup schema v${version} is not supported by this app (v${SCHEMA_VERSION})` };
+      }
+      // SECURITY (H6): require the full Zorvian schema, not just `orders`.
+      const tables = new Set((db.prepare(
+        "SELECT name FROM sqlite_master WHERE type='table'").all() as Row[])
+        .map((r) => String(r.name)));
+      const missing = ZorvianService.REQUIRED_TABLES.filter((t) => !tables.has(t));
+      if (missing.length) {
+        return { ok: false, detail: `Not a Zorvian database (missing tables: ${missing.join(', ')})` };
+      }
       return { ok: true, detail: 'ok' };
     } catch (err) {
       return { ok: false, detail: err instanceof Error ? err.message : String(err) };
@@ -1899,22 +2447,98 @@ export class ZorvianService {
     if (p.confirm !== true) throw new ApiError('Restore replaces current data. Pass confirm: true to proceed.', 'CONFIRM_REQUIRED');
     const check = this.verifyBackupFile(file);
     if (!check.ok) throw new ApiError(`Backup verification failed: ${check.detail}`);
+
+    // SECURITY (H6): if this file is a backup we recorded, its SHA-256 must
+    // still match the record — a tampered/replaced file is refused.
+    const resolved = path.resolve(file);
+    const known = this.all('SELECT path, sha256 FROM backups WHERE sha256 IS NOT NULL')
+      .find((r) => path.resolve(String(r.path)) === resolved);
+    if (known) {
+      const actual = createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+      if (actual !== String(known.sha256)) {
+        throw new ApiError('Backup verification failed: file contents do not match the recorded SHA-256 checksum. The file may have been modified.');
+      }
+    }
+    // A backup of a different business must not silently replace this one.
+    const boundBusinessId = this.setting('bound_business_id');
+    const currentBusiness = this.business();
+    const expectedBusinessId = boundBusinessId ?? (currentBusiness ? String(currentBusiness.id) : null);
+    if (expectedBusinessId) {
+      const probe = new DatabaseSync(file, { readOnly: true });
+      let backupBusinessId: string | null = null;
+      try {
+        const row = probe.prepare('SELECT id FROM businesses LIMIT 1').get() as Row | undefined;
+        backupBusinessId = row ? String(row.id) : null;
+      } finally { probe.close(); }
+      if (backupBusinessId && backupBusinessId !== expectedBusinessId) {
+        throw new ApiError('Backup verification failed: this backup belongs to a different business.');
+      }
+    }
+    // Preserve this installation's licensing binding across the restore so a
+    // crafted database cannot reset/replace it.
+    const preservedLicense: Record<string, string | null> = {
+      license_key: this.setting('license_key'),
+      license_payload: this.setting('license_payload'),
+      bound_business_id: boundBusinessId,
+    };
+
     // Safety copy of the current database before replacing it.
     const safetyDir = path.join(this.opts.dataDir, 'backups');
     fs.mkdirSync(safetyDir, { recursive: true });
     const safety = path.join(safetyDir, `pre-restore-${new Date().toISOString().replace(/[:.]/g, '-')}.db`);
     this.db.exec(`VACUUM INTO '${safety.replace(/'/g, "''")}'`);
+    try { this.purgeSecretsFromBackupFile(safety); } catch { /* safety copy still usable */ }
+
+    // Stage the restored DB beside the live one, verify the staged copy,
+    // then atomically rename it into place. Any failure rolls back to the
+    // safety copy (H6).
+    const staged = `${this.opts.dbPath}.restore-tmp-${id()}`;
+    fs.copyFileSync(file, staged);
+    const stagedCheck = this.verifyBackupFile(staged);
+    if (!stagedCheck.ok) {
+      try { fs.rmSync(staged); } catch { /* ignore */ }
+      throw new ApiError(`Backup verification failed: ${stagedCheck.detail}`);
+    }
     this.db.close();
     try {
-      fs.copyFileSync(file, this.opts.dbPath);
+      fs.renameSync(staged, this.opts.dbPath);
       for (const suffix of ['-wal', '-shm']) {
         const side = this.opts.dbPath + suffix;
         if (fs.existsSync(side)) fs.rmSync(side);
       }
-    } finally {
       this.db = openDatabase(this.opts.dbPath);
+      // Never resurrect sessions/idempotency entries planted in the backup,
+      // and re-apply this installation's licensing binding.
+      this.run('DELETE FROM sessions');
+      this.run('DELETE FROM idempotency_keys');
+      try { this.run('DELETE FROM login_attempts'); } catch { /* pre-v2 backup migrated on open */ }
+      for (const [k, v] of Object.entries(preservedLicense)) {
+        if (v !== null) this.setSetting(k, v);
+        else this.run('DELETE FROM settings WHERE key = ?', k);
+      }
+    } catch (err) {
+      // Roll back to the safety copy.
+      try { this.db.close(); } catch { /* may not be open */ }
+      try {
+        fs.copyFileSync(safety, this.opts.dbPath);
+        for (const suffix of ['-wal', '-shm']) {
+          const side = this.opts.dbPath + suffix;
+          if (fs.existsSync(side)) fs.rmSync(side);
+        }
+      } catch { /* nothing more we can do; surface original error */ }
+      this.db = openDatabase(this.opts.dbPath);
+      throw new ApiError(
+        `Restore failed and the previous database was rolled back: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      try { if (fs.existsSync(staged)) fs.rmSync(staged); } catch { /* ignore */ }
     }
     this.audit(null, 'backup.restore', 'backup', undefined, { from: file, safetyCopy: safety });
+    // Sidecar audit that survives the restore itself (the DB audit log is
+    // rolled back to the backup's state).
+    try {
+      fs.appendFileSync(path.join(this.opts.dataDir, 'restore-audit.log'),
+        JSON.stringify({ at: nowIso(), action: 'backup.restore', from: file, safetyCopy: safety }) + '\n');
+    } catch { /* best effort */ }
     return { ok: true, restoredFrom: file, safetyCopy: safety };
   }
 
@@ -1922,7 +2546,7 @@ export class ZorvianService {
   private async lanStart(p: Params): Promise<unknown> {
     const port = intField(p.port, 'port', 47821);
     if (this.lanHost) await this.lanHost.stop();
-    this.lanHost = new LanHost((method, params) => this.dispatchFromLan(method, params));
+    this.lanHost = new LanHost((method, params, remote) => this.dispatchFromLan(method, params, remote));
     const actual = await this.lanHost.start(port);
     this.mode = 'host';
     this.setSetting('lan_host_port', String(actual));
@@ -1974,7 +2598,24 @@ export class ZorvianService {
     if (!['products', 'customers', 'suppliers'].includes(entity)) {
       throw new ApiError('CSV import supports: products, customers, suppliers');
     }
+    // SECURITY (H3): import requires create permission for the *actual*
+    // entity being imported, not just the products baseline in dispatch.
+    if (Number(user.role_is_owner) !== 1 && !hasPermission(user.permissions, entity, 'create')) {
+      throw new ApiError(`Permission denied: ${entity}.create`, 'FORBIDDEN');
+    }
+    if (csv.length > 5 * 1024 * 1024) throw new ApiError('CSV file is too large (max 5 MB).');
     const rows = parseCsv(csv);
+    if (rows.length > 10000) throw new ApiError('CSV import is limited to 10000 rows at a time.');
+    // Opening stock via import is an inventory change (H3).
+    if (entity === 'products' && Number(user.role_is_owner) !== 1 &&
+        !hasPermission(user.permissions, 'inventory', 'edit')) {
+      const hasStock = rows.some((r) => Object.entries(r).some(([k, v]) =>
+        ['currentstock', 'stock', 'initialstock'].includes(k.trim().toLowerCase().replace(/[\s_-]/g, '')) &&
+        Number(v) > 0));
+      if (hasStock) {
+        throw new ApiError('Permission denied: inventory.edit (required to import opening stock)', 'FORBIDDEN');
+      }
+    }
     let created = 0;
     const errors: { row: number; error: string }[] = [];
     rows.forEach((raw, i) => {

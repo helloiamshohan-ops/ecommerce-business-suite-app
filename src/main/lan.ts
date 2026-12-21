@@ -4,7 +4,7 @@
 import * as http from 'node:http';
 import { ApiError } from './helpers';
 
-export type RpcHandler = (method: string, params: Record<string, unknown>) => Promise<unknown>;
+export type RpcHandler = (method: string, params: Record<string, unknown>, remoteAddress?: string) => Promise<unknown>;
 
 export class LanHost {
   port: number | null = null;
@@ -43,6 +43,12 @@ export class LanHost {
         return;
       }
       if (req.method !== 'POST' || req.url !== '/rpc') { send(404, { ok: false, error: 'Not found' }); return; }
+      // Browser-originated requests are never legitimate RPC clients (M6):
+      // require JSON (forces a CORS preflight browsers cannot pass here)
+      // and reject any Origin header outright.
+      if (req.headers.origin || !String(req.headers['content-type'] ?? '').includes('application/json')) {
+        send(403, { ok: false, error: 'Forbidden' }); return;
+      }
       const chunks: Buffer[] = [];
       let size = 0;
       for await (const chunk of req) {
@@ -57,10 +63,11 @@ export class LanHost {
         send(400, { ok: false, error: 'method is required' }); return;
       }
       if (body.method.startsWith('lan.') || body.method === 'system.activate' ||
-          body.method === 'system.setupBusiness' || body.method === 'backup.restore') {
+          body.method === 'system.setupBusiness' || body.method === 'backup.restore' ||
+          body.method === 'backup.create') {
         send(403, { ok: false, error: 'This method is only available on the host PC itself.' }); return;
       }
-      const data = await this.handler(body.method, body.params ?? {});
+      const data = await this.handler(body.method, body.params ?? {}, req.socket.remoteAddress);
       send(200, { ok: true, data });
     } catch (err) {
       if (err instanceof ApiError) {

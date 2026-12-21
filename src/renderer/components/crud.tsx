@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { call } from '../api';
 import { Empty, ErrorBox, Field, Modal, PageHead, SearchInput, Spinner, useAction, useLoad, useUi } from './ui';
+import { EntityPicker } from './picker';
 import { useApp } from '../context';
 import { asRows, toPaisa, toTaka, v } from '../utils';
 import type { Row } from '../types';
@@ -9,8 +10,10 @@ import type { Row } from '../types';
 export interface CrudField {
   key: string;            // payload key
   label: string;
-  type?: 'text' | 'number' | 'money' | 'textarea' | 'select' | 'date' | 'checkbox';
+  type?: 'text' | 'number' | 'money' | 'textarea' | 'select' | 'date' | 'checkbox' | 'picker';
   options?: { value: string; label: string }[];
+  pickerEntity?: string;  // for type 'picker': entity whose .list/.get feed the searchable select
+  pickerEmptyLabel?: string;
   readKeys?: string[];    // keys to read from a row (defaults [key])
   required?: boolean;
   placeholder?: string;
@@ -109,7 +112,12 @@ export function CrudPage({ entity, title, sub, module, columns, fields, searchPl
             {fields.map((f) => (
               <div key={f.key} style={f.type === 'textarea' ? { gridColumn: '1 / -1' } : undefined}>
                 <Field label={f.label + (f.type === 'money' ? ' ৳' : '') + (f.required ? ' *' : '')} error={errors[f.key]}>
-                  {f.type === 'textarea'
+                  {f.type === 'picker' && f.pickerEntity
+                    ? <EntityPicker entity={f.pickerEntity} value={form[f.key] ?? ''}
+                        placeholder={f.placeholder ?? `Search ${f.label.toLowerCase()}…`}
+                        emptyLabel={f.pickerEmptyLabel}
+                        onChange={(id) => setForm({ ...form, [f.key]: id })} />
+                    : f.type === 'textarea'
                     ? <textarea value={form[f.key] ?? ''} placeholder={f.placeholder}
                         onChange={(e) => setForm({ ...form, [f.key]: e.target.value })} />
                     : f.type === 'select'

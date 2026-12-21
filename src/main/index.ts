@@ -56,6 +56,7 @@ if (!gotLock) {
   });
   void app.whenReady().then(() => {
     service = createService();
+    service.startAutoBackup();
     ipcMain.handle('api:invoke', async (_event, method: string, params: Record<string, unknown>) => {
       try {
         const data = await (service as ZorvianService).dispatch(method, params ?? {});

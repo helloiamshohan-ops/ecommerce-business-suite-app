@@ -71,10 +71,17 @@ export function escapeHtml(s: unknown): string {
 // --- CSV (RFC4180-ish) ---
 export function toCsv(columns: string[], rows: Record<string, unknown>[]): string {
   const esc = (v: unknown): string => {
-    const s = v === null || v === undefined ? '' : String(v);
+    let s = v === null || v === undefined ? '' : String(v);
+    // CSV formula injection (SECURITY_REVIEW M7): a *string* cell starting
+    // with = + - @ (optionally after whitespace) or a tab/CR is executed as
+    // a formula by Excel/Sheets. Neutralise with a leading apostrophe.
+    // Genuine numbers (e.g. -500) are left untouched.
+    if (typeof v === 'string' && (/^[\t\r]/.test(s) || /^\s*[=+\-@]/.test(s))) {
+      s = "'" + s;
+    }
     return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
   };
-  return [columns.join(','), ...rows.map((r) => columns.map((c) => esc(r[c])).join(','))].join('\r\n') + '\r\n';
+  return [columns.map((c) => esc(c)).join(','), ...rows.map((r) => columns.map((c) => esc(r[c])).join(','))].join('\r\n') + '\r\n';
 }
 export function parseCsv(text: string): Record<string, string>[] {
   const rows: string[][] = [];

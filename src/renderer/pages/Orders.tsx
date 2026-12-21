@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Copy, Download, Eye, Pencil, Plus, Printer, Trash2, X } from 'lucide-react';
 import { ApiError, call } from '../api';
 import { Empty, ErrorBox, Field, Modal, PageHead, SearchInput, Spinner, StatusBadge, useAction, useLoad, useUi } from '../components/ui';
+import { EntityPicker } from '../components/picker';
 import { useApp } from '../context';
 import { ORDER_STATUSES, PAYMENT_METHODS, type Row } from '../types';
 import { asRows, downloadText, fmtDate, fmtMoney, nameOf, titleCase, toPaisa, toTaka, v } from '../utils';
@@ -38,8 +39,6 @@ function OrderForm({ initial, onClose, onSaved }: { initial?: Row | null; onClos
   const { toast, confirm } = useUi();
   const { run, busy } = useAction();
   const editing = !!initial?.id;
-  const [customers, setCustomers] = useState<Row[]>([]);
-  const [products, setProducts] = useState<Row[]>([]);
   const [couriers, setCouriers] = useState<Row[]>([]);
   const [f, setF] = useState({
     customerId: String(v(initial, 'customerId', 'customer_id') ?? ''),
@@ -66,11 +65,7 @@ function OrderForm({ initial, onClose, onSaved }: { initial?: Row | null; onClos
   const [errors, setErrors] = useState<Record<string, string>>({});
 
   useEffect(() => {
-    Promise.all([
-      call('customers.list', { limit: 500 }).then((d) => setCustomers(asRows(d))).catch(() => {}),
-      call('products.list', { limit: 500 }).then((d) => setProducts(asRows(d))).catch(() => {}),
-      call('couriers.list', { limit: 200 }).then((d) => setCouriers(asRows(d))).catch(() => {}),
-    ]);
+    call('couriers.list', { limit: 200 }).then((d) => setCouriers(asRows(d))).catch(() => {});
   }, []);
 
   const totals = useMemo(() => {
@@ -81,12 +76,10 @@ function OrderForm({ initial, onClose, onSaved }: { initial?: Row | null; onClos
 
   const setLine = (i: number, patch: Partial<Line>) =>
     setLines((ls) => ls.map((l, j) => (j === i ? { ...l, ...patch } : l)));
-  const pickProduct = (i: number, productId: string) => {
-    const p = products.find((x) => String(x.id) === productId);
+  const pickProduct = (i: number, productId: string, p: Row | null) => {
     setLine(i, { productId, unitPrice: p ? String(toTaka(v(p, 'sellingPricePaisa', 'selling_price_paisa', 'retailPricePaisa'))) : lines[i].unitPrice });
   };
-  const pickCustomer = (customerId: string) => {
-    const c = customers.find((x) => String(x.id) === customerId);
+  const pickCustomer = (customerId: string, c: Row | null) => {
     setF((s) => ({ ...s, customerId,
       phone: c ? String(v(c, 'phone') ?? s.phone) : s.phone,
       altPhone: c ? String(v(c, 'altPhone', 'alt_phone') ?? s.altPhone) : s.altPhone,
@@ -143,10 +136,8 @@ function OrderForm({ initial, onClose, onSaved }: { initial?: Row | null; onClos
       </>}>
       <div className="grid cols2">
         <Field label="Existing customer" error={errors.customer}>
-          <select value={f.customerId} onChange={(e) => pickCustomer(e.target.value)}>
-            <option value="">— New customer below —</option>
-            {customers.map((c) => <option key={c.id} value={c.id}>{nameOf(c)} ({v(c, 'phone') ?? ''})</option>)}
-          </select></Field>
+          <EntityPicker entity="customers" value={f.customerId} placeholder="Search name or phone…"
+            emptyLabel="— New customer below —" onChange={pickCustomer} /></Field>
         <Field label="New customer name">
           <input value={f.customerName} disabled={!!f.customerId} placeholder="Full name"
             onChange={(e) => setF({ ...f, customerName: e.target.value })} /></Field>
@@ -164,11 +155,11 @@ function OrderForm({ initial, onClose, onSaved }: { initial?: Row | null; onClos
       {lines.map((l, i) => (
         <div className="row" key={i} style={{ marginBottom: 9, alignItems: 'flex-end' }}>
           <div className="grow"><label>Product</label>
-            <select value={l.productId} onChange={(e) => pickProduct(i, e.target.value)}>
-              <option value="">Select product…</option>
-              {products.map((p) => <option key={p.id} value={p.id}>
-                {nameOf(p)}{v(p, 'sku') ? ` (${v(p, 'sku')})` : ''} — stock {v(p, 'stock', 'currentStock', 'current_stock') ?? 0}</option>)}
-            </select></div>
+            <EntityPicker entity="products" value={l.productId} placeholder="Search name, SKU, barcode…"
+              emptyLabel="— No product —"
+              labelOf={(p) => `${nameOf(p)}${v(p, 'sku') ? ` (${v(p, 'sku')})` : ''}`}
+              subOf={(p) => `stock ${v(p, 'stock', 'currentStock', 'current_stock') ?? 0}`}
+              onChange={(id, row) => pickProduct(i, id, row)} /></div>
           <div style={{ width: 76 }}><label>Qty</label>
             <input type="number" min="1" value={l.qty} onChange={(e) => setLine(i, { qty: e.target.value })} /></div>
           <div style={{ width: 120 }}><label>Unit price ৳</label>

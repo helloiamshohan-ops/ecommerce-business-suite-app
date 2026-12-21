@@ -258,6 +258,7 @@ export function Settings() {
   useEffect(() => { if (settings.data) setF({ ...settings.data }); }, [settings.data]);
   const get = (k: string, alt?: string) => String(f[k] ?? (alt ? f[alt] : '') ?? '');
   const set = (k: string, val: string) => setF({ ...f, [k]: val });
+  const setRaw = (k: string, val: unknown) => setF({ ...f, [k]: val });
 
   const textField = (label: string, key: string, alt?: string, placeholder?: string) => (
     <Field label={label}><input value={get(key, alt)} placeholder={placeholder}
@@ -303,6 +304,14 @@ export function Settings() {
                 onChange={(e) => set('decimalPrecision', e.target.value)}>
                 <option value="0">0</option><option value="2">2</option></select></Field>
             </div>
+            <h3 style={{ margin: '20px 0 14px' }}>Inventory valuation</h3>
+            <Field label="Costing method">
+              <select value="fifo" disabled aria-label="Costing method (FIFO only)">
+                <option value="fifo">FIFO (first in, first out)</option>
+              </select></Field>
+            <p className="muted small" style={{ marginTop: 8 }}>
+              Stock cost and COGS are calculated with FIFO cost layers. Weighted-average
+              valuation is not available in this version, so it is not offered here.</p>
           </div>
 
           <div className="card">
@@ -364,6 +373,32 @@ export function Settings() {
 
           <div className="card">
             <h3 style={{ marginBottom: 10 }}>Backup & restore</h3>
+            <label className="check" style={{ marginBottom: 12 }}>
+              <input type="checkbox" checked={f.autoBackup === true || f.autoBackup === 'true'}
+                onChange={(e) => setRaw('autoBackup', e.target.checked)} />
+              Automatic backup (runs while the app is open)</label>
+            <div className="grid cols2" style={{ marginBottom: 12 }}>
+              <Field label="Auto-backup interval (hours)">
+                <input type="number" min="1" max="720" placeholder="24"
+                  value={get('autoBackupIntervalHours')}
+                  onChange={(e) => setRaw('autoBackupIntervalHours',
+                    Math.max(1, Number(e.target.value) || 24))} /></Field>
+              <Field label="Keep last N backups (retention)">
+                <input type="number" min="1" max="365" placeholder="14"
+                  value={get('autoBackupKeep')}
+                  onChange={(e) => setRaw('autoBackupKeep',
+                    Math.max(1, Math.floor(Number(e.target.value)) || 14))} /></Field>
+              <div style={{ gridColumn: '1 / -1' }}>
+                <Field label="Backup destination folder">
+                  <input value={get('backupDir')} placeholder="Leave empty for the default backups folder"
+                    onChange={(e) => set('backupDir', e.target.value)} /></Field>
+                <p className="muted small" style={{ marginTop: 6 }}>
+                  Saved with “Save settings” above. The destination is also used for manual
+                  backups when no folder is typed below. Keep a copy outside this PC
+                  (pen drive / external disk) — a backup on the same disk does not protect
+                  against disk failure.</p>
+              </div>
+            </div>
             <div className="row" style={{ marginBottom: 12 }}>
               <input value={backupDir} placeholder="Backup folder (optional — local / external / pen drive)"
                 onChange={(e) => setBackupDir(e.target.value)} />

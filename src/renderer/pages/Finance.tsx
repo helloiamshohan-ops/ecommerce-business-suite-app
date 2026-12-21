@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { call } from '../api';
 import { CrudPage } from '../components/crud';
+import { EntityPicker } from '../components/picker';
 import { Empty, ErrorBox, Field, Modal, PageHead, SearchInput, Spinner, useAction, useLoad } from '../components/ui';
 import { useApp } from '../context';
 import { PAYMENT_METHODS, type Row } from '../types';
@@ -79,13 +80,26 @@ export function Payments() {
           <div className="grid cols2">
             <Field label="Direction"><select value={f.direction} onChange={(e) => setF({ ...f, direction: e.target.value })}>
               <option value="in">Received (money in)</option><option value="out">Paid out (money out)</option></select></Field>
-            <Field label="Party type"><select value={f.partyType} onChange={(e) => setF({ ...f, partyType: e.target.value })}>
+            <Field label="Party type"><select value={f.partyType}
+              onChange={(e) => setF({ ...f, partyType: e.target.value, partyId: '' })}>
               {['customer', 'supplier', 'courier', 'employee', 'other'].map((t) =>
                 <option key={t} value={t}>{titleCase(t)}</option>)}</select></Field>
-            <Field label="Party ID (optional)"><input value={f.partyId}
-              onChange={(e) => setF({ ...f, partyId: e.target.value })} /></Field>
-            <Field label="Order ID (optional)"><input value={f.orderId}
-              onChange={(e) => setF({ ...f, orderId: e.target.value })} /></Field>
+            <Field label={`${titleCase(f.partyType)} (optional)`}>
+              {f.partyType === 'other'
+                ? <input disabled placeholder="No party to link for “other”" />
+                : <EntityPicker key={f.partyType}
+                    entity={{ customer: 'customers', supplier: 'suppliers', courier: 'couriers', employee: 'employees' }[f.partyType] ?? 'customers'}
+                    value={f.partyId} placeholder={`Search ${f.partyType}s…`}
+                    emptyLabel={`— No ${f.partyType} linked —`}
+                    onChange={(id) => setF({ ...f, partyId: id })} />}
+            </Field>
+            <Field label="Linked order (optional)">
+              <EntityPicker entity="orders" value={f.orderId} placeholder="Search orders…"
+                emptyLabel="— No order linked —"
+                labelOf={(o) => `#${v(o, 'orderNo', 'order_no', 'id')} · ${v(o, 'customerName', 'customer_name') ?? ''}`}
+                subOf={(o) => fmtMoney(v(o, 'totalPaisa', 'total_paisa'))}
+                onChange={(id) => setF({ ...f, orderId: id })} />
+            </Field>
             <Field label="Amount ৳ *"><input type="number" min="0" step="0.01" value={f.amount}
               onChange={(e) => setF({ ...f, amount: e.target.value })} /></Field>
             <Field label="Method"><select value={f.method} onChange={(e) => setF({ ...f, method: e.target.value })}>

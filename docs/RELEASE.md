@@ -55,9 +55,11 @@ Do this once, carefully, before tagging `v1.0.0` (or the first sold version):
 
 ### How the public key gets into the shipped EXE
 
-`src/main/licensing.ts` reads `process.env.ZORVIAN_LICENSE_PUBLIC_KEY_PEM`
-at runtime — which a packaged customer app will not have. So the release
-workflow runs **`scripts/embed-license-public-key.mjs`** before building: it
+`src/main/licensing.ts` contains an embedded public-key constant (a
+development key in the repo; there is deliberately **no** runtime
+environment override, so a customer machine cannot be pointed at an
+attacker's keypair). The release workflow runs
+**`scripts/embed-license-public-key.mjs`** before building: it
 takes the PEM from the repository variable and rewrites the embedded
 public-key constant in the CI checkout, failing loudly if the variable is
 empty, malformed, not Ed25519, or a private key. The modified source exists

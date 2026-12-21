@@ -5,7 +5,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 export type Db = DatabaseSync;
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 const MIGRATION_1 = `
 CREATE TABLE businesses (
@@ -184,7 +184,29 @@ CREATE INDEX idx_purchases_supplier ON purchases(supplier_id, date);
 CREATE INDEX idx_audit_created ON audit_log(created_at);
 `;
 
-const MIGRATIONS: Record<number, string> = { 1: MIGRATION_1 };
+// Security hardening (docs/SECURITY_REVIEW.md C1/H4/M3):
+// - roles.is_owner: robust Owner flag instead of name-based bypass. Only the
+//   seeded system Owner role gets it; user-created roles can never set it.
+// - idempotency_keys rebuilt scoped per (user, method, key) with request hash
+//   and expiry. Pre-existing cached responses are dropped: they were stored
+//   unscoped and may contain session tokens.
+// - login_attempts: persisted per-username+source login throttling.
+const MIGRATION_2 = `
+ALTER TABLE roles ADD COLUMN is_owner INTEGER NOT NULL DEFAULT 0;
+UPDATE roles SET is_owner = 1 WHERE name = 'Owner' AND is_system = 1;
+DROP TABLE IF EXISTS idempotency_keys;
+CREATE TABLE idempotency_keys (
+  scope_key TEXT PRIMARY KEY, key TEXT NOT NULL, user_id TEXT NOT NULL,
+  method TEXT NOT NULL, request_hash TEXT NOT NULL, response TEXT NOT NULL,
+  created_at TEXT NOT NULL, expires_at TEXT NOT NULL);
+CREATE INDEX idx_idempotency_expires ON idempotency_keys(expires_at);
+CREATE TABLE login_attempts (
+  username TEXT NOT NULL, source TEXT NOT NULL,
+  failures INTEGER NOT NULL DEFAULT 0, locked_until TEXT, last_failed_at TEXT,
+  PRIMARY KEY (username, source));
+`;
+
+const MIGRATIONS: Record<number, string> = { 1: MIGRATION_1, 2: MIGRATION_2 };
 
 export function openDatabase(dbPath: string): Db {
   if (dbPath !== ':memory:') fs.mkdirSync(path.dirname(dbPath), { recursive: true });

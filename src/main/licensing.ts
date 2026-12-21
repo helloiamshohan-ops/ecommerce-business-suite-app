@@ -59,11 +59,16 @@ export interface VerifyResult {
  * ⚠️ DEVELOPMENT PUBLIC KEY — NOT FOR PRODUCTION SALE ⚠️
  * This key was generated for development only and its private half was
  * deliberately discarded, so NO license can ever verify against it.
- * Production builds MUST inject the owner's real public key at build time via
- * the ZORVIAN_LICENSE_PUBLIC_KEY_PEM environment variable (the License
- * Generator shows/exports the public key PEM for exactly this purpose).
- * Shipping a build that falls back to this key means no customer license
- * will activate.
+ * Production builds MUST embed the owner's real public key at build time:
+ * the release workflow runs scripts/embed-license-public-key.mjs, which
+ * replaces the constant below in the CI checkout before packaging (the
+ * License Generator shows/exports the public key PEM for exactly this
+ * purpose). Shipping a build that falls back to this key means no customer
+ * license will activate.
+ *
+ * There is deliberately NO runtime environment override (SECURITY_REVIEW
+ * M5): a customer could otherwise set ZORVIAN_LICENSE_PUBLIC_KEY_PEM in a
+ * shortcut, generate their own keypair, and mint valid licenses.
  */
 const DEVELOPMENT_PUBLIC_KEY_PEM = `-----BEGIN PUBLIC KEY-----
 MCowBQYDK2VwAyEAfGwEGI3nKW5fDSQ0Bkc3gMeatxGUX9RS3VxT+ffqHZk=
@@ -71,11 +76,6 @@ MCowBQYDK2VwAyEAfGwEGI3nKW5fDSQ0Bkc3gMeatxGUX9RS3VxT+ffqHZk=
 `;
 
 export function getEmbeddedPublicKeyPem(): string {
-  const fromEnv = process.env.ZORVIAN_LICENSE_PUBLIC_KEY_PEM;
-  if (fromEnv && fromEnv.includes('BEGIN PUBLIC KEY')) {
-    // Env vars often carry literal "\n" escapes instead of real newlines.
-    return fromEnv.includes('\\n') ? fromEnv.replace(/\\n/g, '\n') : fromEnv;
-  }
   return DEVELOPMENT_PUBLIC_KEY_PEM;
 }
 

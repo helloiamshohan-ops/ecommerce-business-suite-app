@@ -16,7 +16,8 @@ import { Accounting, Expenses, Income, Payments } from './pages/Finance';
 import { Reports, Returns } from './pages/ReturnsReports';
 import { About, Notifications, Settings, Users as UsersPage } from './pages/Admin';
 import type { Me, SystemStatus } from './types';
-import { canDo, nameOf, titleCase, v } from './utils';
+import { asRows, canDo, fmtMoney, nameOf, titleCase, v } from './utils';
+import type { Row } from './types';
 
 const NAV = [
   { key: 'dashboard', label: 'Dashboard', icon: LayoutDashboard, module: 'dashboard', page: Dashboard },
@@ -165,6 +166,10 @@ function Shell() {
   const [page, setPage] = useState('dashboard');
   const [theme, setTheme] = useState(() => localStorage.getItem('zorvian.theme') || 'light');
   const [globalSearch, setGlobalSearch] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchResults, setSearchResults] = useState<{ orders: Row[]; products: Row[]; customers: Row[] }>(
+    { orders: [], products: [], customers: [] });
+  const [searching, setSearching] = useState(false);
   const [newOrderSignal, setNewOrderSignal] = useState(0);
   const searchRef = useRef<HTMLInputElement>(null);
 
@@ -202,6 +207,34 @@ function Shell() {
 
   const can = useCallback((module: string, action = 'view') =>
     canDo(me?.permissions, v(me, 'roleName', 'role'), module, action), [me]);
+
+  useEffect(() => {
+    const q = globalSearch.trim();
+    if (!me || q.length < 2) { setSearchResults({ orders: [], products: [], customers: [] }); return; }
+    let live = true;
+    setSearching(true);
+    const t = setTimeout(() => {
+      const grab = (entity: string, module: string) => can(module, 'view')
+        ? call(`${entity}.list`, { search: q, limit: 5 }).then(asRows).catch(() => [])
+        : Promise.resolve([]);
+      Promise.all([grab('orders', 'orders'), grab('products', 'products'), grab('customers', 'customers')])
+        .then(([orders, products, customers]) => {
+          if (live) setSearchResults({ orders, products, customers });
+        })
+        .finally(() => { if (live) setSearching(false); });
+    }, 250);
+    return () => { live = false; clearTimeout(t); };
+  }, [globalSearch, me, can]);
+
+  useEffect(() => {
+    if (!searchOpen) return;
+    const h = (e: MouseEvent) => {
+      if (searchRef.current && !searchRef.current.closest('.search')?.contains(e.target as Node))
+        setSearchOpen(false);
+    };
+    document.addEventListener('mousedown', h);
+    return () => document.removeEventListener('mousedown', h);
+  }, [searchOpen]);
 
   const ctx = useMemo(() => status && me ? {
     me, status, can, nav: setPage, refreshStatus, globalSearch, newOrderSignal,
@@ -244,9 +277,38 @@ function Shell() {
         </aside>
         <div className="main">
           <header className="topbar">
-            <div className="search grow" style={{ maxWidth: 430 }}>
-              <SearchInput value={globalSearch} onChange={setGlobalSearch} inputRef={searchRef}
-                placeholder="Global search… (Ctrl+K)" />
+            <div className="search grow" style={{ maxWidth: 430, position: 'relative' }}>
+              <SearchInput value={globalSearch} inputRef={searchRef}
+                onChange={(val) => { setGlobalSearch(val); setSearchOpen(true); }}
+                placeholder="Search orders, products, customers… (Ctrl+K)" />
+              {searchOpen && globalSearch.trim().length >= 2 && (
+                <div className="global-results">
+                  {searching && <div className="picker-note">Searching…</div>}
+                  {!searching && !searchResults.orders.length && !searchResults.products.length
+                    && !searchResults.customers.length && (
+                    <div className="picker-note">No orders, products or customers match “{globalSearch.trim()}”.</div>)}
+                  {([
+                    ['orders', 'Orders', searchResults.orders,
+                      (o: Row) => `#${v(o, 'orderNo', 'order_no', 'id')} · ${v(o, 'customerName', 'customer_name') ?? ''}`,
+                      (o: Row) => fmtMoney(v(o, 'totalPaisa', 'total_paisa'))],
+                    ['products', 'Products', searchResults.products,
+                      (p: Row) => nameOf(p),
+                      (p: Row) => String(v(p, 'sku') ?? '')],
+                    ['customers', 'Customers', searchResults.customers,
+                      (c: Row) => nameOf(c),
+                      (c: Row) => String(v(c, 'phone') ?? '')],
+                  ] as const).map(([pageKey, heading, rows, main, sub]) => rows.length > 0 && (
+                    <div key={pageKey}>
+                      <h4>{heading}</h4>
+                      {rows.map((r) => (
+                        <button key={r.id} className="picker-item"
+                          onMouseDown={(e) => { e.preventDefault(); setPage(pageKey); setSearchOpen(false); }}>
+                          <span>{main(r)}</span><span className="picker-sub">{sub(r)}</span>
+                        </button>))}
+                    </div>))}
+                  <div className="picker-note" style={{ borderTop: '1px solid var(--border)' }}>
+                    Selecting a result opens that module with “{globalSearch.trim()}” applied as its search.</div>
+                </div>)}
             </div>
             <span className={`badge ${status.mode === 'standalone' ? 'info' : 'ok'}`}>
               {status.mode === 'host' ? 'LAN Host' : status.mode === 'client' ? 'LAN Client' : 'Standalone'}
