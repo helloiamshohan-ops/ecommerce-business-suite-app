@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
-import { AlertTriangle, Bell, Building2, CheckCircle2, Clock, Copy, DatabaseBackup, Globe2, HandCoins, KeyRound, Network, PackageX, Pencil, Plus, Printer, Save, ShieldCheck, Trash2, Users as UsersIcon } from 'lucide-react';
+import { AlertTriangle, Bell, Building2, CheckCircle2, Clock, Copy, DatabaseBackup, Eye, Globe2, HandCoins, ImagePlus, KeyRound, Network, PackageX, Pencil, Plus, Printer, Save, ShieldCheck, Trash2, Users as UsersIcon } from 'lucide-react';
 import { call } from '../api';
 import { Empty, ErrorBox, Field, Modal, PageHead, Spinner, StatusBadge, useAction, useLoad, useUi } from '../components/ui';
 import { useApp } from '../context';
+import { LanguageSwitcher, enumLabel, formatDateLang, formatDateTimeLang, moduleLabel, normalizeDigits, permActionLabel, useI18n, type Lang } from '../i18n';
 import { PERMISSION_ACTIONS, PERMISSION_MODULES, type Row } from '../types';
-import { asRows, fmtDate, fmtDateTime, fmtMoney, nameOf, titleCase, v } from '../utils';
+import { asRows, fmtMoney, nameOf, normalizePhone, parseNum, v } from '../utils';
 
 const initials = (name: string) => name.trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '?';
 
@@ -27,7 +28,9 @@ function toPermMap(perms: any): PermMap {
 }
 
 export function Users() {
-  const { can } = useApp();
+  const { t, lang } = useI18n();
+  const { can, demo, readOnly } = useApp();
+  const locked = demo || readOnly;
   const { confirm } = useUi();
   const { run, busy } = useAction();
   const users = useLoad(() => call('users.list', { limit: 200 }), []);
@@ -57,25 +60,28 @@ export function Users() {
 
   return (
     <div>
-      <PageHead eyebrow="Admin · Staff & access" title="Staff & Users" sub="Accounts, roles and module permissions. Financial data stays restricted to authorised users.">
-        <button className="btn outline" onClick={() => setPwOpen(true)}><KeyRound size={16} /> Change my password</button>
-        {can('users', 'create') && <>
-          <button className="btn outline" onClick={() => openRole(null)}><Plus size={16} /> New role</button>
-          <button className="btn gold" onClick={() => openUser(null)}><Plus size={16} /> Add user</button>
+      <PageHead eyebrow={t('users.eyebrow')} title={t('users.title')} sub={t('users.sub')}>
+        <button className="btn outline" disabled={locked} title={locked ? t('demo.disabled') : undefined}
+          onClick={() => setPwOpen(true)}><KeyRound size={16} /> {t('users.changeMyPassword')}</button>
+        {(can('users', 'create') || locked) && <>
+          <button className="btn outline" disabled={locked} title={locked ? t('demo.disabled') : undefined}
+            onClick={() => openRole(null)}><Plus size={16} /> {t('users.newRole')}</button>
+          <button className="btn gold" disabled={locked} title={locked ? t('demo.disabled') : undefined}
+            onClick={() => openUser(null)}><Plus size={16} /> {t('users.addUser')}</button>
         </>}
       </PageHead>
 
       <div className="card-head">
-        <h3 className="grow">Users</h3>
-        <span className="chip"><UsersIcon size={14} /> <span className="num">{asRows(users.data).length}</span> account(s)</span>
+        <h3 className="grow">{t('users.users')}</h3>
+        <span className="chip"><UsersIcon size={14} /> {t('users.accounts', { count: asRows(users.data).length })}</span>
       </div>
       {users.loading && <Spinner />}
       {users.error && <ErrorBox msg={users.error} onRetry={users.reload} />}
       {!users.loading && !users.error && (asRows(users.data).length === 0
-        ? <div className="card"><Empty msg="No users yet." /></div>
+        ? <div className="card"><Empty msg={t('users.noneYet')} /></div>
         : (
           <div className="table-wrap"><table>
-            <thead><tr><th>User</th><th>Role</th><th>Phone</th><th>Status</th><th></th></tr></thead>
+            <thead><tr><th>{t('users.user')}</th><th>{t('users.role')}</th><th>{t('common.phone')}</th><th>{t('common.status')}</th><th></th></tr></thead>
             <tbody>{asRows(users.data).map((u) => (
               <tr key={u.id}>
                 <td><div className="row"><span className="avatar" aria-hidden>{initials(nameOf(u))}</span>
@@ -85,12 +91,14 @@ export function Users() {
                 <td>{v(u, 'phone') ?? '—'}</td>
                 <td><StatusBadge status={v(u, 'active', 'isActive') === false ? 'inactive' : 'active'} /></td>
                 <td className="nowrap right">
-                  {can('users', 'edit') && <button className="icon-btn ghost" title="Edit" onClick={() => openUser(u)}><Pencil size={16} /></button>}
-                  {can('users', 'delete') && (
-                    <button className="icon-btn ghost" title="Delete" onClick={async () => {
-                      if (await confirm('Delete this user?', `${nameOf(u)} will no longer be able to sign in.`,
-                        { danger: true, okLabel: 'Delete user' }))
-                        run(async () => { await call('users.delete', { id: u.id }); users.reload(); }, 'User deleted.');
+                  {(can('users', 'edit') || locked) && <button className="icon-btn ghost" disabled={locked}
+                    title={locked ? t('demo.disabled') : t('common.edit')} onClick={() => openUser(u)}><Pencil size={16} /></button>}
+                  {(can('users', 'delete') || locked) && (
+                    <button className="icon-btn ghost" disabled={locked}
+                      title={locked ? t('demo.disabled') : t('common.delete')} onClick={async () => {
+                      if (await confirm(t('users.deleteConfirm'), t('users.deleteBody', { name: nameOf(u) }),
+                        { danger: true, okLabel: t('users.deleteUser') }))
+                        run(async () => { await call('users.delete', { id: u.id }); users.reload(); }, t('users.deleted'));
                     }}><Trash2 size={16} color="var(--danger)" /></button>)}
                 </td>
               </tr>))}
@@ -99,8 +107,8 @@ export function Users() {
         ))}
 
       <div className="card-head" style={{ marginTop: 24 }}>
-        <h3 className="grow">Roles & permissions</h3>
-        <span className="chip"><ShieldCheck size={14} /> <span className="num">{roleRows.length}</span> role(s)</span>
+        <h3 className="grow">{t('users.rolesPermissions')}</h3>
+        <span className="chip"><ShieldCheck size={14} /> {t('users.roles', { count: roleRows.length })}</span>
       </div>
       {roles.loading && <Spinner />}
       {roles.error && <ErrorBox msg={roles.error} onRetry={roles.reload} />}
@@ -110,67 +118,70 @@ export function Users() {
             <div className="card" key={r.id}>
               <div className="card-head"><span className="avatar" aria-hidden><ShieldCheck size={17} /></span>
                 <div className="grow"><b>{nameOf(r)}</b>
-                  <div className="muted small">Module access for this role</div></div>
-                {can('users', 'edit') && (
-                  <button className="btn sm outline" onClick={() => openRole(r)}><Pencil size={13} /> Permissions</button>)}
+                  <div className="muted small">{t('users.moduleAccess')}</div></div>
+                {(can('users', 'edit') || locked) && (
+                  <button className="btn sm outline" disabled={locked} title={locked ? t('demo.disabled') : undefined}
+                    onClick={() => openRole(r)}><Pencil size={13} /> {t('users.permissions')}</button>)}
               </div>
               {(() => { const m = toPermMap(typeof r.permissions === 'string'
                 ? (() => { try { return JSON.parse(r.permissions); } catch { return null; } })() : r.permissions);
                 const granted = PERMISSION_MODULES.filter((mod) => PERMISSION_ACTIONS.some((a) => m[mod][a]));
                 return granted.length
                   ? <div className="row wrap">{granted.map((mod) =>
-                      <span key={mod} className="chip">{titleCase(mod)}</span>)}</div>
-                  : <p className="muted small">No module access granted.</p>; })()}
+                      <span key={mod} className="chip">{moduleLabel(lang, mod)}</span>)}</div>
+                  : <p className="muted small">{t('users.noAccess')}</p>; })()}
             </div>
           ))}
         </div>
       )}
 
       {userForm !== undefined && (
-        <Modal title={userForm?.id ? 'Edit user' : 'Add user'} onClose={() => setUserForm(undefined)}
-          footer={<><button className="btn" onClick={() => setUserForm(undefined)}>Cancel</button>
-            <button className="btn primary" disabled={busy || !uf.username.trim() || (!userForm?.id && !uf.password)}
+        <Modal title={userForm?.id ? t('users.editUser') : t('users.addUser')} onClose={() => setUserForm(undefined)}
+          footer={<><button className="btn" onClick={() => setUserForm(undefined)}>{t('common.cancel')}</button>
+            <button className="btn primary" disabled={busy || locked || !uf.username.trim() || (!userForm?.id && !uf.password)}
+              title={locked ? t('demo.disabled') : undefined}
               onClick={() => run(async () => {
-                const payload: Row = { name: uf.name, username: uf.username, phone: uf.phone,
+                const payload: Row = { name: uf.name, username: uf.username, phone: normalizePhone(uf.phone),
                   roleId: uf.roleId || null, active: uf.active === 'true' };
                 if (uf.password) payload.password = uf.password;
                 if (userForm?.id) await call('users.update', { id: userForm.id, data: payload });
                 else await call('users.create', { data: payload });
                 setUserForm(undefined); users.reload();
-              }, 'User saved.')}>Save user</button></>}>
+              }, t('users.saved'))}>{t('users.save')}</button></>}>
           <div className="grid cols2 form-grid">
-            <Field label="Full name"><input value={uf.name} onChange={(e) => setUf({ ...uf, name: e.target.value })} /></Field>
-            <Field label="Username *"><input value={uf.username} onChange={(e) => setUf({ ...uf, username: e.target.value })} /></Field>
-            <Field label={userForm?.id ? 'New password (leave blank to keep)' : 'Password *'}>
+            <Field label={t('users.fullName')}><input value={uf.name} onChange={(e) => setUf({ ...uf, name: e.target.value })} /></Field>
+            <Field label={`${t('users.username')} *`}><input value={uf.username} onChange={(e) => setUf({ ...uf, username: e.target.value })} /></Field>
+            <Field label={userForm?.id ? t('users.newPassword') : `${t('users.password')} *`}>
               <input type="password" value={uf.password} onChange={(e) => setUf({ ...uf, password: e.target.value })} /></Field>
-            <Field label="Role"><select value={uf.roleId} onChange={(e) => setUf({ ...uf, roleId: e.target.value })}>
-              <option value="">Select role…</option>
+            <Field label={t('users.role')}><select value={uf.roleId} onChange={(e) => setUf({ ...uf, roleId: e.target.value })}>
+              <option value="">{t('users.selectRole')}</option>
               {roleRows.map((r) => <option key={r.id} value={r.id}>{nameOf(r)}</option>)}</select></Field>
-            <Field label="Phone"><input value={uf.phone} onChange={(e) => setUf({ ...uf, phone: e.target.value })} /></Field>
-            <Field label="Status"><select value={uf.active} onChange={(e) => setUf({ ...uf, active: e.target.value })}>
-              <option value="true">Active</option><option value="false">Inactive</option></select></Field>
+            <Field label={t('common.phone')}><input value={uf.phone} inputMode="tel" onChange={(e) => setUf({ ...uf, phone: e.target.value })} /></Field>
+            <Field label={t('common.status')}><select value={uf.active} onChange={(e) => setUf({ ...uf, active: e.target.value })}>
+              <option value="true">{t('common.active')}</option><option value="false">{t('common.inactive')}</option></select></Field>
           </div>
         </Modal>
       )}
 
       {roleForm !== undefined && (
-        <Modal wide title={roleForm?.id ? `Permissions — ${nameOf(roleForm)}` : 'New role'} onClose={() => setRoleForm(undefined)}
-          footer={<><button className="btn" onClick={() => setRoleForm(undefined)}>Cancel</button>
-            <button className="btn primary" disabled={busy || !roleName.trim()} onClick={() => run(async () => {
+        <Modal wide title={roleForm?.id ? t('users.permissionsTitle', { name: nameOf(roleForm) }) : t('users.newRole')} onClose={() => setRoleForm(undefined)}
+          footer={<><button className="btn" onClick={() => setRoleForm(undefined)}>{t('common.cancel')}</button>
+            <button className="btn primary" disabled={busy || locked || !roleName.trim()}
+              title={locked ? t('demo.disabled') : undefined} onClick={() => run(async () => {
               const payload = { name: roleName.trim(), permissions: perms };
               if (roleForm?.id) await call('roles.update', { id: roleForm.id, data: payload });
               else await call('roles.create', { data: payload });
               setRoleForm(undefined); roles.reload();
-            }, 'Role saved.')}>Save role</button></>}>
-          <Field label="Role name *"><input value={roleName} onChange={(e) => setRoleName(e.target.value)} /></Field>
+            }, t('users.roleSaved'))}>{t('users.saveRole')}</button></>}>
+          <Field label={`${t('users.roleName')} *`}><input value={roleName} onChange={(e) => setRoleName(e.target.value)} /></Field>
           <div className="table-wrap" style={{ marginTop: 14, boxShadow: 'none' }}>
             <table style={{ minWidth: 0 }}>
-              <thead><tr><th>Module</th>{PERMISSION_ACTIONS.map((a) => <th key={a}>{titleCase(a)}</th>)}</tr></thead>
+              <thead><tr><th>{t('users.module')}</th>{PERMISSION_ACTIONS.map((a) => <th key={a}>{permActionLabel(lang, a)}</th>)}</tr></thead>
               <tbody>{PERMISSION_MODULES.map((m) => (
-                <tr key={m}><td><b>{titleCase(m)}</b></td>
+                <tr key={m}><td><b>{moduleLabel(lang, m)}</b></td>
                   {PERMISSION_ACTIONS.map((a) => (
                     <td key={a}><input type="checkbox" style={{ width: 'auto' }} checked={perms[m][a]}
-                      aria-label={`${m} ${a}`}
+                      aria-label={`${moduleLabel(lang, m)} ${permActionLabel(lang, a)}`}
                       onChange={(e) => setPerms({ ...perms, [m]: { ...perms[m], [a]: e.target.checked } })} /></td>))}
                 </tr>))}
               </tbody>
@@ -180,17 +191,18 @@ export function Users() {
       )}
 
       {pwOpen && (
-        <Modal title="Change my password" onClose={() => setPwOpen(false)}
-          footer={<><button className="btn" onClick={() => setPwOpen(false)}>Cancel</button>
-            <button className="btn primary" disabled={busy || !pw.current || pw.next.length < 6}
+        <Modal title={t('users.changeMyPassword')} onClose={() => setPwOpen(false)}
+          footer={<><button className="btn" onClick={() => setPwOpen(false)}>{t('common.cancel')}</button>
+            <button className="btn primary" disabled={busy || locked || !pw.current || pw.next.length < 6}
+              title={locked ? t('demo.disabled') : undefined}
               onClick={() => run(async () => {
                 await call('auth.changePassword', { currentPassword: pw.current, newPassword: pw.next });
                 setPwOpen(false); setPw({ current: '', next: '' });
-              }, 'Password changed.')}>Change password</button></>}>
+              }, t('users.passwordChanged'))}>{t('users.changePassword')}</button></>}>
           <div className="grid form-grid">
-            <Field label="Current password"><input type="password" value={pw.current}
+            <Field label={t('users.currentPassword')}><input type="password" value={pw.current}
               onChange={(e) => setPw({ ...pw, current: e.target.value })} /></Field>
-            <Field label="New password (min. 6 characters)"><input type="password" value={pw.next}
+            <Field label={t('users.newPasswordMin')}><input type="password" value={pw.next}
               onChange={(e) => setPw({ ...pw, next: e.target.value })} /></Field>
           </div>
         </Modal>
@@ -201,6 +213,7 @@ export function Users() {
 
 /* ---------------- Notifications ---------------- */
 export function Notifications() {
+  const { t } = useI18n();
   const { nav } = useApp();
   const { data, error, loading, reload } = useLoad<Row>(() => call('dashboard.summary', {}), []);
   const products = useLoad(() => call('products.list', { limit: 500 }), []);
@@ -212,48 +225,48 @@ export function Notifications() {
   const notes: any[] = Array.isArray(data?.notifications) ? data.notifications : [];
   return (
     <div>
-      <PageHead eyebrow="Admin · Alerts" title="Notifications" sub="Low stock, pending orders, dues and courier alerts." />
+      <PageHead eyebrow={t('notifications.eyebrow')} title={t('nav.notifications')} sub={t('notifications.sub')} />
       {loading && <Spinner />}
       {error && <ErrorBox msg={error} onRetry={reload} />}
       {data && (
         <>
           <div className="kpis" style={{ marginBottom: 16 }}>
             <div className="kpi"><div className="ic"><PackageX size={19} /></div>
-              <div className="val num">{low.length}</div><div className="lbl">Low / out of stock products</div></div>
+              <div className="val num">{low.length}</div><div className="lbl">{t('notifications.lowOutProducts')}</div></div>
             <div className="kpi"><div className="ic"><Clock size={19} /></div>
               <div className="val money">{fmtMoney(v(data, 'courierPendingPaisa', 'courierPending'))}</div>
-              <div className="lbl">Courier COD pending</div></div>
+              <div className="lbl">{t('couriers.codPending')}</div></div>
             <div className="kpi"><div className="ic"><HandCoins size={19} /></div>
               <div className="val money">{fmtMoney(v(data, 'customerDuePaisa', 'customerDue'))}</div>
-              <div className="lbl">Customer due</div></div>
+              <div className="lbl">{t('dashboard.customerDue')}</div></div>
             <div className="kpi"><div className="ic"><AlertTriangle size={19} /></div>
               <div className="val money">{fmtMoney(v(data, 'supplierDuePaisa', 'supplierDue'))}</div>
-              <div className="lbl">Supplier due</div></div>
+              <div className="lbl">{t('dashboard.supplierDue')}</div></div>
           </div>
           {low.length > 0
             ? <div className="banner warn" style={{ marginBottom: 16 }}><AlertTriangle size={16} />
-                <span><b className="num">{low.length}</b> product(s) are low or out of stock — restock soon to avoid lost sales.</span></div>
+                <span>{t('notifications.lowBanner', { count: low.length })}</span></div>
             : <div className="banner ok" style={{ marginBottom: 16 }}><CheckCircle2 size={16} />
-                <span>Stock levels are healthy — no low-stock products.</span></div>}
+                <span>{t('notifications.stockHealthy')}</span></div>}
           <div className="card" style={{ marginBottom: 16 }}>
             <div className="card-head"><Bell size={17} />
-              <h3 className="grow">Business alerts</h3>
-              <span className="chip"><span className="num">{notes.length}</span> alert(s)</span></div>
-            {notes.length === 0 ? <Empty msg="All clear — no alerts right now." />
+              <h3 className="grow">{t('dashboard.businessAlerts')}</h3>
+              <span className="chip">{t('notifications.alerts', { count: notes.length })}</span></div>
+            {notes.length === 0 ? <Empty msg={t('notifications.allClear')} />
               : notes.map((n: any, i: number) => (
                 <div key={i} className="list-row">
-                  <span className="badge warn"><span className="pill-dot" />Alert</span>
+                  <span className="badge warn"><span className="pill-dot" />{t('notifications.alert')}</span>
                   <span className="grow">{typeof n === 'string' ? n : (n.message ?? n.title ?? JSON.stringify(n))}</span>
                   {n?.count !== undefined && <b className="num">{n.count}</b>}
                 </div>))}
           </div>
           <div className="card">
             <div className="card-head"><PackageX size={17} />
-              <h3 className="grow">Low stock products</h3>
-              <button className="btn sm outline" onClick={() => nav('inventory')}>Open inventory</button></div>
+              <h3 className="grow">{t('products.lowStockProducts')}</h3>
+              <button className="btn sm outline" onClick={() => nav('inventory')}>{t('dashboard.openInventory')}</button></div>
             {products.loading && <Spinner />}
-            {low.length === 0 && !products.loading ? <Empty msg="No low-stock products." /> : (
-              <table style={{ minWidth: 0 }}><thead><tr><th>Product</th><th className="right">Stock</th><th className="right">Min stock</th><th></th></tr></thead>
+            {low.length === 0 && !products.loading ? <Empty msg={t('notifications.noLowStock')} /> : (
+              <table style={{ minWidth: 0 }}><thead><tr><th>{t('products.product')}</th><th className="right">{t('products.stock')}</th><th className="right">{t('products.minStock')}</th><th></th></tr></thead>
                 <tbody>{low.map((p) => {
                   const s = Number(v(p, 'stock', 'currentStock', 'current_stock') ?? 0);
                   return (
@@ -261,10 +274,10 @@ export function Notifications() {
                     <td><div className="row"><span className="avatar" aria-hidden>{initials(nameOf(p))}</span>
                       <div><b>{nameOf(p)}</b><div className="muted small">{v(p, 'sku') ?? ''}</div></div></div></td>
                     <td className="right">{s <= 0
-                      ? <span className="badge danger"><span className="pill-dot" />Out of stock</span>
+                      ? <span className="badge danger"><span className="pill-dot" />{t('status.outOfStock')}</span>
                       : <span className="badge warn"><span className="pill-dot" /><span className="num">{s}</span></span>}</td>
                     <td className="right num muted">{v(p, 'minStock', 'min_stock') ?? 0}</td>
-                    <td className="right"><button className="btn sm outline" onClick={() => nav('inventory')}>Open inventory</button></td></tr>);
+                    <td className="right"><button className="btn sm outline" onClick={() => nav('inventory')}>{t('dashboard.openInventory')}</button></td></tr>);
                 })}
                 </tbody></table>)}
           </div>
@@ -274,9 +287,99 @@ export function Notifications() {
   );
 }
 
+/* ---------------- Business logo (Track D: settings.uploadLogo/removeLogo) ---------------- */
+const LOGO_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
+const LOGO_MAX = 2 * 1024 * 1024;
+
+function LogoCard({ locked }: { locked: boolean }) {
+  const { t } = useI18n();
+  const { logoDataUrl, setLogoDataUrl } = useApp();
+  const { toast, confirm } = useUi();
+  const { run, busy } = useAction();
+  const [pending, setPending] = useState<string | null>(null);
+  const [pendingName, setPendingName] = useState('');
+  const [error, setError] = useState('');
+
+  function pick(file: File | undefined) {
+    setError(''); setPending(null); setPendingName('');
+    if (!file) return;
+    if (!LOGO_TYPES.includes(file.type)) {
+      setError(t('settings.logoUnsupported', { name: file.name }));
+      return;
+    }
+    if (file.size > LOGO_MAX) {
+      setError(t('settings.logoTooBig', { name: file.name, size: (file.size / 1024 / 1024).toFixed(1) }));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => { setPending(String(reader.result)); setPendingName(file.name); };
+    reader.onerror = () => setError(t('settings.logoReadError'));
+    reader.readAsDataURL(file);
+  }
+
+  const shown = pending ?? logoDataUrl;
+  return (
+    <div className="card logo-card">
+      <div className="card-head"><span className="avatar" aria-hidden><ImagePlus size={17} /></span>
+        <div><h3>{t('settings.businessLogo')}</h3>
+          <p className="muted small">{t('settings.logoSub')}</p></div>
+        {logoDataUrl && !pending && <span className="badge ok" style={{ marginLeft: 'auto' }}>
+          <span className="pill-dot" />{t('settings.logoSet')}</span>}
+      </div>
+      <div className="logo-row">
+        <div className="logo-preview" aria-label={shown ? t('settings.logoPreview') : t('settings.noLogoAlt')}>
+          {shown
+            ? <img src={shown} alt={t('settings.logoAlt')} />
+            : <span className="logo-fallback" aria-hidden="true">Z</span>}
+        </div>
+        <div className="grow">
+          <label htmlFor="logo-file">{t('settings.logoFileLabel')}</label>
+          <input id="logo-file" type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"
+            disabled={locked} title={locked ? t('demo.disabled') : undefined}
+            onChange={(e) => pick(e.target.files?.[0])} />
+          {pendingName && !error && (
+            <div className="field-hint">{t('settings.logoReady', { name: pendingName,
+              action: logoDataUrl ? t('settings.replaceLogo') : t('settings.uploadLogo') })}</div>)}
+          {error && <div className="field-err" role="alert"><AlertTriangle size={12} /> {error}</div>}
+          {!shown && !error && (
+            <div className="field-hint">{t('settings.logoNone')}</div>)}
+          <div className="row wrap" style={{ marginTop: 12 }}>
+            <button className="btn primary" disabled={busy || locked || !pending}
+              title={locked ? t('demo.disabled') : !pending ? t('settings.chooseImageFirst') : undefined}
+              onClick={() => run(async () => {
+                await call('settings.uploadLogo', { dataUrl: pending });
+                setLogoDataUrl(pending); setPending(null); setPendingName('');
+              }, t('settings.logoSaved'))}>
+              <ImagePlus size={16} /> {logoDataUrl ? t('settings.replaceLogo') : t('settings.uploadLogo')}</button>
+            {pending && (
+              <button className="btn outline" onClick={() => { setPending(null); setPendingName(''); setError(''); }}>
+                {t('settings.cancelPreview')}</button>)}
+            {logoDataUrl && !pending && (
+              <button className="btn outline" disabled={busy || locked}
+                title={locked ? t('demo.disabled') : undefined}
+                onClick={async () => {
+                  if (!await confirm(t('settings.logoRemoveConfirm'),
+                    t('settings.logoRemoveBody'),
+                    { danger: true, okLabel: t('settings.removeLogo') })) return;
+                  run(async () => {
+                    await call('settings.removeLogo', {});
+                    setLogoDataUrl(null);
+                  }, t('settings.logoRemoved'));
+                }}><Trash2 size={15} /> {t('settings.removeLogo')}</button>)}
+          </div>
+          {locked && <div className="field-hint" style={{ marginTop: 8 }}>
+            <Eye size={12} /> {t('settings.logoDemoHint')}</div>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /* ---------------- Settings ---------------- */
 export function Settings() {
-  const { status, refreshStatus, can } = useApp();
+  const { t, lang, setLang } = useI18n();
+  const { status, refreshStatus, can, demo, readOnly, setLogoDataUrl } = useApp();
+  const locked = demo || readOnly;
   const { toast, confirm } = useUi();
   const { run, busy } = useAction();
   const settings = useLoad<Row>(() => call('settings.get', {}), []);
@@ -287,7 +390,14 @@ export function Settings() {
   const [hostUrl, setHostUrl] = useState('');
   const [backupDir, setBackupDir] = useState('');
 
-  useEffect(() => { if (settings.data) setF({ ...settings.data }); }, [settings.data]);
+  useEffect(() => {
+    if (settings.data) {
+      setF({ ...settings.data });
+      const url = settings.data.logoDataUrl;
+      if (typeof url === 'string' && url.startsWith('data:image/')) setLogoDataUrl(url);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settings.data]);
   const get = (k: string, alt?: string) => String(f[k] ?? (alt ? f[alt] : '') ?? '');
   const set = (k: string, val: string) => setF({ ...f, [k]: val });
   const setRaw = (k: string, val: unknown) => setF({ ...f, [k]: val });
@@ -297,85 +407,106 @@ export function Settings() {
       onChange={(e) => set(key, e.target.value)} /></Field>
   );
 
+  // Language: localStorage is primary (LanguageProvider); also persist via
+  // settings.update {language} when the core accepts it — failure is ignored
+  // (e.g. demo read-only), the local choice still applies on this PC.
+  const changeLanguage = (next: Lang) => {
+    setF((prev) => ({ ...prev, language: next }));
+    call('settings.update', { data: { language: next } }).catch(() => { /* local only */ });
+  };
+
   const saveSettings = () => run(async () => {
-    await call('settings.update', { data: f });
+    const { logoDataUrl: _logo, logo: _oldLogo, ...rest } = f;
+    const data: Row = { ...rest, language: lang };
+    if (data.phone) data.phone = normalizePhone(data.phone);
+    for (const k of ['printFontSize', 'printMarginMm', 'autoBackupIntervalHours', 'autoBackupKeep'])
+      if (data[k] !== undefined && data[k] !== '') data[k] = normalizeDigits(String(data[k]));
+    await call('settings.update', { data });
     await refreshStatus(); settings.reload();
-  }, 'Settings saved.');
+  }, t('settings.saved'));
 
   return (
     <div>
-      <PageHead eyebrow="Admin · Settings" title="Settings" sub="Business profile, printing, LAN multi-PC, backup and licence.">
-        {can('settings', 'edit') && (
-          <button className="btn gold" disabled={busy} onClick={saveSettings}>
-            <Save size={16} /> Save settings</button>)}
+      <PageHead eyebrow={t('settings.eyebrow')} title={t('settings.title')} sub={t('settings.sub')}>
+        {(can('settings', 'edit') || locked) && (
+          <button className="btn gold" disabled={busy || locked} title={locked ? t('demo.disabled') : undefined}
+            onClick={saveSettings}><Save size={16} /> {t('settings.save')}</button>)}
       </PageHead>
+      {locked && <div className="banner warn" style={{ marginBottom: 16 }}><Eye size={16} />
+        <span><b>{t('demo.bannerTitle')}</b> {t('settings.demoBanner')}</span></div>}
+      {/* Language is a per-PC preference: usable even in demo/read-only. */}
+      <div className="card" style={{ marginBottom: 16 }}>
+        <div className="card-head"><span className="avatar" aria-hidden><Globe2 size={17} /></span>
+          <div className="grow"><h3>{t('settings.language')}</h3>
+            <p className="muted small">{t('settings.languageHelp')}</p></div>
+          <LanguageSwitcher onChange={changeLanguage} /></div>
+      </div>
       {settings.loading && <Spinner />}
       {settings.error && <ErrorBox msg={settings.error} onRetry={settings.reload} />}
       {!settings.loading && !settings.error && (
+        <fieldset disabled={locked} className="settings-fieldset">
         <div className="grid cols2" style={{ alignItems: 'start' }}>
+          <LogoCard locked={locked} />
           <div className="card">
             <div className="card-head"><span className="avatar" aria-hidden><Building2 size={17} /></span>
-              <div><h3>Business profile</h3>
-                <p className="muted small">Shown on invoices, delivery slips and labels.</p></div></div>
+              <div><h3>{t('settings.businessProfile')}</h3>
+                <p className="muted small">{t('settings.profileSub')}</p></div></div>
             <div className="grid cols2 form-grid">
-              {textField('Business name', 'businessName', 'name')}
-              {textField('Owner name', 'ownerName')}
-              {textField('Phone', 'phone')}
-              {textField('Email', 'email')}
-              {textField('Website', 'website')}
-              {textField('Logo (file path or data URL)', 'logo')}
+              {textField(t('settings.businessName'), 'businessName', 'name')}
+              {textField(t('settings.ownerName'), 'ownerName')}
+              {textField(t('common.phone'), 'phone')}
+              {textField(t('common.email'), 'email')}
+              {textField(t('settings.website'), 'website')}
             </div>
             <div style={{ marginTop: 12 }}>
-              <Field label="Address"><textarea value={get('address')} onChange={(e) => set('address', e.target.value)} /></Field>
+              <Field label={t('common.address')}><textarea value={get('address')} onChange={(e) => set('address', e.target.value)} /></Field>
             </div>
           </div>
 
           <div className="card">
             <div className="card-head"><span className="avatar" aria-hidden><Globe2 size={17} /></span>
-              <div><h3>Regional & valuation</h3>
-                <p className="muted small">Currency, date and number formats for Bangladesh.</p></div></div>
+              <div><h3>{t('settings.regionalValuation')}</h3>
+                <p className="muted small">{t('settings.regionalSub')}</p></div></div>
             <div className="grid cols2 form-grid">
-              <Field label="Currency"><select value={get('currency') || 'BDT'} onChange={(e) => set('currency', e.target.value)}>
-                <option value="BDT">Bangladeshi Taka (৳ / BDT)</option></select></Field>
-              <Field label="Date format"><select value={get('dateFormat') || 'DD MMM YYYY'}
+              <Field label={t('settings.currency')}><select value={get('currency') || 'BDT'} onChange={(e) => set('currency', e.target.value)}>
+                <option value="BDT">{t('settings.takaOption')}</option></select></Field>
+              <Field label={t('settings.dateFormat')}><select value={get('dateFormat') || 'DD MMM YYYY'}
                 onChange={(e) => set('dateFormat', e.target.value)}>
                 {['DD MMM YYYY', 'DD/MM/YYYY', 'MM/DD/YYYY', 'YYYY-MM-DD'].map((d) => <option key={d}>{d}</option>)}</select></Field>
-              <Field label="Time format"><select value={get('timeFormat') || '12h'} onChange={(e) => set('timeFormat', e.target.value)}>
-                <option value="12h">12-hour</option><option value="24h">24-hour</option></select></Field>
-              <Field label="Decimal places"><select value={get('decimalPrecision') || '2'}
+              <Field label={t('settings.timeFormat')}><select value={get('timeFormat') || '12h'} onChange={(e) => set('timeFormat', e.target.value)}>
+                <option value="12h">{t('settings.hour12')}</option><option value="24h">{t('settings.hour24')}</option></select></Field>
+              <Field label={t('settings.decimalPlaces')}><select value={get('decimalPrecision') || '2'}
                 onChange={(e) => set('decimalPrecision', e.target.value)}>
                 <option value="0">0</option><option value="2">2</option></select></Field>
             </div>
             <div className="divider" />
-            <h3 className="section-title">Inventory valuation</h3>
-            <Field label="Costing method">
-              <select value="fifo" disabled aria-label="Costing method (FIFO only)">
-                <option value="fifo">FIFO (first in, first out)</option>
+            <h3 className="section-title">{t('settings.valuation')}</h3>
+            <Field label={t('settings.costingMethod')}>
+              <select value="fifo" disabled aria-label={t('settings.fifoOnly')}>
+                <option value="fifo">{t('settings.fifoOption')}</option>
               </select></Field>
-            <p className="muted small" style={{ marginTop: 8 }}>
-              Stock cost and COGS are calculated with FIFO cost layers. Weighted-average
-              valuation is not available in this version, so it is not offered here.</p>
+            <p className="muted small" style={{ marginTop: 8 }}>{t('settings.fifoNote')}</p>
           </div>
 
           <div className="card">
             <div className="card-head"><span className="avatar" aria-hidden><Printer size={17} /></span>
-              <div><h3>Print customisation</h3>
-                <p className="muted small">Thermal labels (58mm / 80mm), A4 delivery slip and invoice.</p></div></div>
+              <div><h3>{t('settings.printCustomisation')}</h3>
+                <p className="muted small">{t('settings.printSub')}</p></div></div>
             <div className="grid cols2 form-grid">
-              {textField('Header text', 'printHeader', 'headerText')}
-              {textField('Footer text', 'printFooter', 'footerText')}
-              <Field label="Return policy"><textarea value={get('returnPolicy')}
+              {textField(t('settings.headerText'), 'printHeader', 'headerText')}
+              {textField(t('settings.footerText'), 'printFooter', 'footerText')}
+              <Field label={t('settings.returnPolicy')}><textarea value={get('returnPolicy')}
                 onChange={(e) => set('returnPolicy', e.target.value)} /></Field>
               <div className="grid form-grid">
-                <Field label="Font size (pt)"><input type="number" value={get('printFontSize')}
+                <Field label={t('settings.fontSize')}><input type="text" inputMode="numeric" value={get('printFontSize')}
                   onChange={(e) => set('printFontSize', e.target.value)} /></Field>
-                <Field label="Alignment"><select value={get('printAlignment') || 'left'}
+                <Field label={t('settings.alignment')}><select value={get('printAlignment') || 'left'}
                   onChange={(e) => set('printAlignment', e.target.value)}>
-                  <option value="left">Left</option><option value="center">Center</option><option value="right">Right</option>
+                  <option value="left">{t('table.left')}</option><option value="center">{t('table.center')}</option><option value="right">{t('table.right')}</option>
                 </select></Field>
-                <Field label="Margin (mm)"><input type="number" value={get('printMarginMm')}
+                <Field label={t('settings.margin')}><input type="text" inputMode="numeric" value={get('printMarginMm')}
                   onChange={(e) => set('printMarginMm', e.target.value)} /></Field>
-                <Field label="Default thermal width"><select value={get('thermalWidth') || '80'}
+                <Field label={t('settings.defaultThermal')}><select value={get('thermalWidth') || '80'}
                   onChange={(e) => set('thermalWidth', e.target.value)}>
                   <option value="58">58mm</option><option value="80">80mm</option></select></Field>
               </div>
@@ -384,149 +515,153 @@ export function Settings() {
 
           <div className="card">
             <div className="card-head"><span className="avatar" aria-hidden><Network size={17} /></span>
-              <div><h3>Multi-PC LAN</h3>
-                <p className="muted small">One host PC, other PCs connect over your local network.</p></div></div>
+              <div><h3>{t('settings.lan')}</h3>
+                <p className="muted small">{t('settings.lanSub')}</p></div></div>
             <div className="banner" style={{ marginBottom: 14 }}><Network size={16} />
-              <span>One PC hosts the business database; other PCs on the same network connect
-                to it. Clients never open the database file directly. Works fully offline on your LAN —
-                use only on a trusted private network.</span></div>
+              <span>{t('settings.lanBanner')}</span></div>
             <div className="kv">
-              <span className="kv-k">Mode</span>
-              <span className="kv-v"><span className="badge info"><span className="pill-dot" />{titleCase(lan.data?.mode ?? status.mode)}</span></span>
+              <span className="kv-k">{t('settings.mode')}</span>
+              <span className="kv-v"><span className="badge info"><span className="pill-dot" />{enumLabel(lang, lan.data?.mode ?? status.mode)}</span></span>
               {(lan.data?.hostUrl ?? status.hostUrl) && <>
-                <span className="kv-k">Host address</span>
+                <span className="kv-k">{t('settings.hostAddress')}</span>
                 <span className="kv-v"><span className="kbd">{lan.data?.hostUrl ?? status.hostUrl}</span></span></>}
               {lan.data?.clients !== undefined && <>
-                <span className="kv-k">Connected clients</span>
+                <span className="kv-k">{t('settings.connectedClients')}</span>
                 <span className="kv-v num">{lan.data.clients}</span></>}
             </div>
             {lan.error && <div className="banner warn" style={{ margin: '10px 0' }}>
-              <AlertTriangle size={16} /><span>LAN status unavailable: {lan.error}</span></div>}
+              <AlertTriangle size={16} /><span>{t('settings.lanUnavailable', { error: lan.error })}</span></div>}
             <div className="divider" />
             <div className="grid cols2 form-grid">
-              <Field label="Host port"><input type="number" value={port} onChange={(e) => setPort(e.target.value)} /></Field>
+              <Field label={t('settings.hostPort')}><input type="text" inputMode="numeric" value={port} onChange={(e) => setPort(e.target.value)} /></Field>
               <div className="row" style={{ alignItems: 'flex-end' }}>
                 <button className="btn primary" disabled={busy} onClick={() => run(async () => {
-                  const res = await call('lan.startHost', { port: Number(port) || undefined });
-                  toast(`Host started${res?.url || res?.hostUrl ? ` at ${res.url ?? res.hostUrl}` : ''}. Share this address with client PCs.`);
+                  const res = await call('lan.startHost', { port: parseNum(port) || undefined });
+                  toast(t('settings.hostStarted', {
+                    at: res?.url || res?.hostUrl ? t('settings.hostStartedAt', { url: res.url ?? res.hostUrl }) : '' }));
                   lan.reload(); refreshStatus();
-                })}>Start host</button>
+                })}>{t('settings.startHost')}</button>
                 <button className="btn outline" disabled={busy} onClick={() => run(async () => {
                   await call('lan.stopHost', {}); lan.reload(); refreshStatus();
-                }, 'Host stopped.')}>Stop host</button>
+                }, t('settings.hostStopped'))}>{t('settings.stopHost')}</button>
               </div>
-              <Field label="Connect to host (client)"><input value={hostUrl} placeholder="http://192.168.1.10:47821"
+              <Field label={t('settings.connectHost')}><input value={hostUrl} placeholder="http://192.168.1.10:47821"
                 onChange={(e) => setHostUrl(e.target.value)} /></Field>
               <div className="row" style={{ alignItems: 'flex-end' }}>
                 <button className="btn primary" disabled={busy || !hostUrl.trim()} onClick={() => run(async () => {
                   await call('lan.connect', { url: hostUrl.trim() });
                   lan.reload(); refreshStatus();
-                }, 'Connected to host PC.')}>Connect</button>
+                }, t('settings.connectedHost'))}>{t('common.connect')}</button>
                 <button className="btn outline" disabled={busy} onClick={() => run(async () => {
                   await call('lan.disconnect', {}); lan.reload(); refreshStatus();
-                }, 'Disconnected — back to standalone.')}>Disconnect</button>
+                }, t('settings.disconnected'))}>{t('common.disconnect')}</button>
               </div>
             </div>
           </div>
 
           <div className="card">
             <div className="card-head"><span className="avatar" aria-hidden><DatabaseBackup size={17} /></span>
-              <div><h3>Backup & restore</h3>
-                <p className="muted small">Protect your business data — keep a copy outside this PC.</p></div></div>
+              <div><h3>{t('settings.backupRestore')}</h3>
+                <p className="muted small">{t('settings.backupSub')}</p></div></div>
             <div className="banner warn" style={{ marginBottom: 14 }}><AlertTriangle size={16} />
-              <span>Keep a backup copy outside this PC (pen drive / external disk) — a backup on the
-                same disk does not protect against disk failure.</span></div>
+              <span>{t('settings.backupWarn')}</span></div>
             <label className="check" style={{ marginBottom: 12 }}>
               <input type="checkbox" checked={f.autoBackup === true || f.autoBackup === 'true'}
                 onChange={(e) => setRaw('autoBackup', e.target.checked)} />
-              Automatic backup (runs while the app is open)</label>
+              {t('settings.autoBackupLabel')}</label>
             <div className="grid cols2 form-grid" style={{ marginBottom: 12 }}>
-              <Field label="Auto-backup interval (hours)">
-                <input type="number" min="1" max="720" placeholder="24"
+              <Field label={t('settings.autoInterval')}>
+                <input type="text" inputMode="numeric" placeholder="24"
                   value={get('autoBackupIntervalHours')}
                   onChange={(e) => setRaw('autoBackupIntervalHours',
-                    Math.max(1, Number(e.target.value) || 24))} /></Field>
-              <Field label="Keep last N backups (retention)">
-                <input type="number" min="1" max="365" placeholder="14"
+                    Math.max(1, parseNum(e.target.value) || 24))} /></Field>
+              <Field label={t('settings.autoKeep')}>
+                <input type="text" inputMode="numeric" placeholder="14"
                   value={get('autoBackupKeep')}
                   onChange={(e) => setRaw('autoBackupKeep',
-                    Math.max(1, Math.floor(Number(e.target.value)) || 14))} /></Field>
+                    Math.max(1, Math.floor(parseNum(e.target.value)) || 14))} /></Field>
               <div style={{ gridColumn: '1 / -1' }}>
-                <Field label="Backup destination folder">
-                  <input value={get('backupDir')} placeholder="Leave empty for the default backups folder"
+                <Field label={t('settings.backupDest')}>
+                  <input value={get('backupDir')} placeholder={t('settings.backupDestPlaceholder')}
                     onChange={(e) => set('backupDir', e.target.value)} /></Field>
-                <p className="muted small" style={{ marginTop: 6 }}>
-                  Saved with “Save settings”. The destination is also used for manual
-                  backups when no folder is typed below.</p>
+                <p className="muted small" style={{ marginTop: 6 }}>{t('settings.backupDestNote')}</p>
               </div>
             </div>
             <div className="row" style={{ marginBottom: 12 }}>
-              <input value={backupDir} placeholder="Backup folder (optional — local / external / pen drive)"
+              <input value={backupDir} placeholder={t('settings.backupFolderPlaceholder')}
                 onChange={(e) => setBackupDir(e.target.value)} />
               <button className="btn primary nowrap" disabled={busy} onClick={() => run(async () => {
                 const res = await call('backup.create', backupDir ? { dir: backupDir } : {});
-                toast(`Backup created${res?.path || typeof res === 'string' ? `: ${res?.path ?? res}` : ''}.`);
+                toast(t('settings.backupCreated', {
+                  path: res?.path || typeof res === 'string' ? `: ${res?.path ?? res}` : '' }));
                 backups.reload();
-              })}>Create backup</button>
+              })}>{t('settings.createBackup')}</button>
             </div>
             {backups.loading && <Spinner />}
             {backups.error && <ErrorBox msg={backups.error} onRetry={backups.reload} />}
             {!backups.loading && !backups.error && (asRows(backups.data).length === 0 &&
               !(Array.isArray(backups.data) && backups.data.length)
-              ? <Empty msg="No backups yet. Create your first backup now." />
+              ? <Empty msg={t('settings.noBackups')} />
               : (Array.isArray(backups.data) ? backups.data : asRows(backups.data)).map((b: any, i: number) => {
                 const path = typeof b === 'string' ? b : (b.path ?? b.file ?? '');
                 return (
                   <div key={i} className="list-row">
                     <div className="grow"><div style={{ wordBreak: 'break-all' }}>{path}</div>
                       {typeof b === 'object' && <div className="muted small">
-                        {fmtDateTime(v(b, 'createdAt', 'created_at', 'date'))}
+                        {formatDateTimeLang(lang, v(b, 'createdAt', 'created_at', 'date'))}
                         {b.size ? ` · ${Math.round(Number(b.size) / 1024)} KB` : ''}</div>}</div>
                     <button className="btn sm outline" disabled={!path} onClick={async () => {
-                      if (await confirm('Restore this backup?',
-                        'Current data will be replaced by the backup after its integrity is verified. This cannot be undone — consider creating a fresh backup first.',
-                        { danger: true, okLabel: 'Restore backup' }))
+                      if (await confirm(t('settings.restoreConfirm'),
+                        t('settings.restoreBody'),
+                        { danger: true, okLabel: t('settings.restoreBackup') }))
                         run(async () => {
                           await call('backup.restore', { path, confirm: true });
                           await refreshStatus();
-                        }, 'Backup restored. Please sign in again if prompted.');
-                    }}>Restore</button>
+                        }, t('settings.restored'));
+                    }}>{t('common.restore')}</button>
                   </div>);
               }))}
           </div>
 
           <div className="card">
             <div className="card-head"><span className="avatar" aria-hidden><KeyRound size={17} /></span>
-              <div><h3>Licence</h3>
-                <p className="muted small">Per-device offline licence for this PC.</p></div></div>
+              <div><h3>{t('settings.licence')}</h3>
+                <p className="muted small">{t('settings.licenceSub')}</p></div></div>
             <div className="kv">
-              <span className="kv-k">Status</span>
-              <span className="kv-v">{status.licensed
-                ? <span className="badge ok"><span className="pill-dot" />Licensed{status.license?.type ? ` · ${titleCase(status.license.type)}` : ''}</span>
-                : <span className="badge danger"><span className="pill-dot" />Not activated</span>}</span>
+              <span className="kv-k">{t('common.status')}</span>
+              <span className="kv-v">{demo
+                ? <span className="badge gold"><Eye size={12} />{t('demo.badge')} — {t('demo.viewOnly')}</span>
+                : status.licensed
+                ? <span className="badge ok"><span className="pill-dot" />{status.license?.type
+                    ? t('settings.licensedType', { type: enumLabel(lang, status.license.type) })
+                    : t('demo.licensed')}</span>
+                : <span className="badge danger"><span className="pill-dot" />{t('settings.notActivated')}</span>}</span>
               {status.license?.businessName && <>
-                <span className="kv-k">Licensed to</span><span className="kv-v">{status.license.businessName}</span></>}
+                <span className="kv-k">{t('settings.licensedTo')}</span><span className="kv-v">{status.license.businessName}</span></>}
               {status.license?.expiresAt && <>
-                <span className="kv-k">Expires</span><span className="kv-v">{fmtDate(status.license.expiresAt)}</span></>}
+                <span className="kv-k">{t('settings.expires')}</span><span className="kv-v">{formatDateLang(lang, status.license.expiresAt)}</span></>}
             </div>
-            {!status.licensed && (
+            {!status.licensed && !demo && (
               <div className="banner warn" style={{ margin: '12px 0' }}><AlertTriangle size={16} />
-                <span>This device is not activated yet. Send the device ID below to the developer to get a licence.</span></div>)}
-            <label style={{ marginTop: 12 }}>This device ID (send to the developer for a licence)</label>
+                <span>{t('settings.notActivatedBanner')}</span></div>)}
+            {demo && (
+              <div className="banner warn" style={{ margin: '12px 0' }}><Eye size={16} />
+                <span>{t('settings.demoLicenceBanner')}</span></div>)}
+            <label style={{ marginTop: 12 }}>{t('settings.deviceIdLabel')}</label>
             <div className="row">
               <div className="device-id grow">{status.deviceId}</div>
-              <button className="btn outline" onClick={() => { navigator.clipboard?.writeText(status.deviceId); toast('Device ID copied.'); }}>
-                <Copy size={15} /> Copy</button>
+              <button className="btn outline" onClick={() => { navigator.clipboard?.writeText(status.deviceId); toast(t('auth.deviceIdCopied')); }}>
+                <Copy size={15} /> {t('common.copy')}</button>
             </div>
           </div>
         </div>
+        </fieldset>
       )}
-      {!settings.loading && !settings.error && can('settings', 'edit') && (
+      {!settings.loading && !settings.error && (can('settings', 'edit') || locked) && (
         <div className="sticky-actions">
-          <span className="muted small grow">Changes to business, regional, print and backup settings apply when saved.
-            LAN and backup actions above take effect immediately.</span>
-          <button className="btn gold" disabled={busy} onClick={saveSettings}>
-            <Save size={16} /> Save settings</button>
+          <span className="muted small grow">{t('settings.stickyNote')}</span>
+          <button className="btn gold" disabled={busy || locked} title={locked ? t('demo.disabled') : undefined}
+            onClick={saveSettings}><Save size={16} /> {t('settings.save')}</button>
         </div>)}
     </div>
   );
@@ -534,41 +669,46 @@ export function Settings() {
 
 /* ---------------- About ---------------- */
 export function About() {
-  const { status } = useApp();
+  const { t, lang } = useI18n();
+  const { status, demo, logoDataUrl } = useApp();
   return (
     <div>
-      <PageHead eyebrow="Admin · About" title="About" sub="Zorvian Commerce Suite — premium offline e-commerce business management for Bangladesh." />
+      <PageHead eyebrow={t('about.eyebrow')} title={t('about.title')} sub={t('about.sub')} />
       <div className="grid cols2" style={{ alignItems: 'start' }}>
       <div className="card">
         <div className="brand" style={{ padding: 0 }}>
-          <div className="brand-mark">Z</div>
+          {logoDataUrl
+            ? <div className="brand-mark has-logo"><img src={logoDataUrl} alt={t('about.logoAlt')} className="brand-logo-img" /></div>
+            : <div className="brand-mark">Z</div>}
           <div><b style={{ color: 'var(--text)', fontSize: 19 }}>Zorvian Commerce Suite</b>
-            <span style={{ color: 'var(--muted)' }}>Premium offline e-commerce business management for Bangladesh</span></div>
+            <span style={{ color: 'var(--muted)' }}>{t('about.tagline')}</span></div>
         </div>
         <div className="divider" />
         <div className="kv">
-          <span className="kv-k">Version</span><span className="kv-v">{status.version ?? '—'}</span>
-          <span className="kv-k">Mode</span>
-          <span className="kv-v"><span className="badge info"><span className="pill-dot" />{titleCase(status.mode)}</span></span>
-          <span className="kv-k">Licence</span>
-          <span className="kv-v">{status.licensed
-            ? <span className="badge ok"><span className="pill-dot" />Active{status.license?.type ? ` (${titleCase(status.license.type)})` : ''}</span>
-            : <span className="badge danger"><span className="pill-dot" />Not activated</span>}</span>
-          <span className="kv-k">Business</span><span className="kv-v">{nameOf(status.business)}</span>
-          <span className="kv-k">Developer</span><span className="kv-v">Shohan Khan</span>
-          <span className="kv-k">Email</span>
+          <span className="kv-k">{t('about.version')}</span><span className="kv-v">{status.version ?? '—'}</span>
+          <span className="kv-k">{t('about.mode')}</span>
+          <span className="kv-v"><span className="badge info"><span className="pill-dot" />{demo ? t('demo.badge') : enumLabel(lang, status.mode)}</span></span>
+          <span className="kv-k">{t('about.licence')}</span>
+          <span className="kv-v">{demo
+            ? <span className="badge gold"><Eye size={12} />{t('demo.badge')} — {t('demo.viewOnly')}</span>
+            : status.licensed
+            ? <span className="badge ok"><span className="pill-dot" />{status.license?.type
+                ? t('about.activeType', { type: enumLabel(lang, status.license.type) }) : t('common.active')}</span>
+            : <span className="badge danger"><span className="pill-dot" />{t('settings.notActivated')}</span>}</span>
+          <span className="kv-k">{t('about.business')}</span><span className="kv-v">{nameOf(status.business)}</span>
+          <span className="kv-k">{t('about.developer')}</span><span className="kv-v">Shohan Khan</span>
+          <span className="kv-k">{t('about.email')}</span>
           <span className="kv-v"><a href="mailto:helloiamshohan@gmail.com">helloiamshohan@gmail.com</a></span>
         </div>
       </div>
       <div className="card">
         <div className="card-head"><span className="avatar" aria-hidden><ShieldCheck size={17} /></span>
-          <div><h3>Offline & private by design</h3>
-            <p className="muted small">Your data never leaves your own computers.</p></div></div>
+          <div><h3>{t('app.offline')}</h3>
+            <p className="muted small">{t('about.offlineSub')}</p></div></div>
         <div className="banner ok"><CheckCircle2 size={16} />
-          <span>Zorvian Commerce Suite runs fully offline — orders, stock, finance and customer
-            records stay on your own PCs, with optional multi-PC access over your local network.</span></div>
+          <span>{t('about.offlineBody')}</span></div>
         <p className="muted small" style={{ marginTop: 16 }}>
-          © {new Date().getFullYear()} Shohan Khan. All rights reserved.</p>
+          {t('about.rights', { year: new Date().getFullYear() })}</p>
       </div>
       </div>
     </div>

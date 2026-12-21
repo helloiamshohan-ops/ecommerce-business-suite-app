@@ -176,3 +176,36 @@ mkdirSync(dirname(out), { recursive: true });
 const ico = buildIco(pngs);
 writeFileSync(out, ico);
 console.log(`Wrote ${out} (${ico.length} bytes, sizes: ${SIZES.join(', ')})`);
+
+// --- NSIS installer artwork (BMP, regenerated in CI like the ICO) ---------
+function writeBmp(path, w, h, pixel) {
+  const row = Math.ceil((w * 3) / 4) * 4;
+  const data = Buffer.alloc(54 + row * h);
+  data.write('BM', 0); data.writeUInt32LE(data.length, 2); data.writeUInt32LE(54, 10);
+  data.writeUInt32LE(40, 14); data.writeInt32LE(w, 18); data.writeInt32LE(h, 22);
+  data.writeUInt16LE(1, 26); data.writeUInt16LE(24, 28); data.writeUInt32LE(row * h, 34);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const [r, g, b] = pixel(x, h - 1 - y);
+    const o = 54 + y * row + x * 3;
+    data[o] = b; data[o + 1] = g; data[o + 2] = r;
+  }
+  writeFileSync(path, data);
+  console.log(`Wrote ${path} (${w}x${h})`);
+}
+const lerp = (a, b, t) => Math.round(a + (b - a) * t);
+function brandPixel(w, h) {
+  return (x, y) => {
+    const t = (x / w + y / h) / 2;
+    let r = lerp(14, 4, t), g = lerp(130, 36, t), b = lerp(98, 28, t);
+    // gold Z ribbon, centred
+    const cx = w / 2, cy = h / 2, s = Math.min(w, h) * 0.30, th = s * 0.34;
+    const inBar = Math.abs(x - cx) < s && (Math.abs(y - (cy - s)) < th / 2 || Math.abs(y - (cy + s)) < th / 2);
+    const diag = Math.abs((x - cx) + (y - cy)) < th * 0.75 && Math.abs(x - cx) < s && Math.abs(y - cy) < s;
+    if (inBar || diag) { r = 232; g = 179; b = 60; }
+    return [r, g, b];
+  };
+}
+const buildDir = dirname(out);
+writeBmp(resolve(buildDir, 'installerHeader.bmp'), 150, 57, brandPixel(150, 57));
+writeBmp(resolve(buildDir, 'installerSidebar.bmp'), 164, 314, brandPixel(164, 314));
+writeBmp(resolve(buildDir, 'uninstallerSidebar.bmp'), 164, 314, brandPixel(164, 314));

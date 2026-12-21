@@ -30,12 +30,12 @@ const call = (method: string, params: Any = {}, tok: string = token): Promise<An
   svc.dispatch(method, { ...params, _token: tok }) as Promise<Any>;
 const db = (): Any => (svc as Any).db;
 
-async function loginAs(username: string, password = 'secret1'): Promise<string> {
+async function loginAs(username: string, password = 'secret1234'): Promise<string> {
   const login = await svc.dispatch('auth.login', { username, password }) as Any;
   return login.token as string;
 }
 async function makeUser(username: string, roleName: string): Promise<string> {
-  await call('users.create', { data: { username, password: 'secret1', name: username, roleName } });
+  await call('users.create', { data: { username, password: 'secret1234', name: username, roleName } });
   return loginAs(username);
 }
 async function makeRole(name: string, permissions: Any): Promise<Any> {
@@ -60,7 +60,7 @@ beforeEach(async () => {
   });
   await svc.dispatch('system.setupBusiness', {
     businessName: 'Sec Shop', ownerName: 'Owner', phone: '01700000000',
-    adminUsername: 'admin', adminPassword: 'secret1',
+    adminUsername: 'admin', adminPassword: 'secret1234',
   });
   await svc.dispatch('system.activate', { licenseKey: 'GOOD-KEY' });
   token = await loginAs('admin');
@@ -71,7 +71,7 @@ afterEach(() => { svc.close(); fs.rmSync(dir, { recursive: true, force: true });
 describe('C1: LAN idempotency cache requires auth and is scoped', () => {
   it('never caches auth.login: replaying the key with a wrong password fails', async () => {
     const login = await svc.dispatchFromLan('auth.login',
-      { username: 'admin', password: 'secret1', _idem: 'probe-login-1' }, '192.168.1.50') as Any;
+      { username: 'admin', password: 'secret1234', _idem: 'probe-login-1' }, '192.168.1.50') as Any;
     expect(login.token).toMatch(/^[0-9a-f]{64}$/);
     await expect(svc.dispatchFromLan('auth.login',
       { username: 'admin', password: 'wrong-password', _idem: 'probe-login-1' }, '192.168.1.99'))
@@ -191,10 +191,10 @@ describe('H4: no privilege escalation via users/roles admin', () => {
     await makeRole('UserMaker', { users: ['view', 'create'] });
     const t = await makeUser('maker', 'UserMaker');
     await expect(call('users.create',
-      { data: { username: 'evil', password: 'secret1', roleName: 'Owner' } }, t))
+      { data: { username: 'evil', password: 'secret1234', roleName: 'Owner' } }, t))
       .rejects.toMatchObject({ code: 'FORBIDDEN' });
     await expect(call('users.create',
-      { data: { username: 'evil2', password: 'secret1', roleName: 'Administrator' } }, t))
+      { data: { username: 'evil2', password: 'secret1234', roleName: 'Administrator' } }, t))
       .rejects.toMatchObject({ code: 'FORBIDDEN' });
     await expect(call('roles.create',
       { data: { name: 'GodMode', permissions: { settings: ['manage'], users: ['manage'] } } }, t))
@@ -211,7 +211,7 @@ describe('H4: no privilege escalation via users/roles admin', () => {
   it('users.edit cannot reset the Owner password, edit Owner, or self-promote', async () => {
     await makeRole('UserEditor', { users: ['view', 'edit'] });
     const created = await call('users.create',
-      { data: { username: 'editor', password: 'secret1', name: 'Ed', roleName: 'UserEditor' } });
+      { data: { username: 'editor', password: 'secret1234', name: 'Ed', roleName: 'UserEditor' } });
     const t = await loginAs('editor');
     const users = await call('users.list') as Any[];
     const owner = users.find((u) => u.username === 'admin') as Any;
@@ -352,7 +352,7 @@ describe('M3: login rate limiting', () => {
     }
     // Even the correct password is refused from the locked source.
     await expect(svc.dispatchFromLan('auth.login',
-      { username: 'admin', password: 'secret1' }, '192.168.1.99'))
+      { username: 'admin', password: 'secret1234' }, '192.168.1.99'))
       .rejects.toMatchObject({ code: 'LOGIN_LOCKED' });
     // Local sign-in is unaffected (attacker cannot lock out the host PC).
     await expect(loginAs('admin')).resolves.toMatch(/^[0-9a-f]{64}$/);

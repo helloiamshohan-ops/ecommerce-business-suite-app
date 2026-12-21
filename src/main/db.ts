@@ -1,11 +1,12 @@
 // SQLite data layer (node:sqlite, no native modules). WAL + FK enforcement,
 // versioned migrations tracked with PRAGMA user_version.
 import { DatabaseSync } from 'node:sqlite';
+import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 export type Db = DatabaseSync;
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 const MIGRATION_1 = `
 CREATE TABLE businesses (
@@ -206,7 +207,14 @@ CREATE TABLE login_attempts (
   PRIMARY KEY (username, source));
 `;
 
-const MIGRATIONS: Record<number, string> = { 1: MIGRATION_1, 2: MIGRATION_2 };
+// Security hardening (docs/SECURITY_REVIEW.md M9): sessions.token now stores
+// the SHA-256 hash of the bearer token, never the token itself, so a leaked
+// database/backup does not hand out live sessions. Existing plaintext tokens
+// are hashed in place by migrate() (JS, since SQLite has no sha256), so
+// signed-in users stay signed in across the upgrade. No DDL change.
+const MIGRATION_3 = `SELECT 1;`;
+
+const MIGRATIONS: Record<number, string> = { 1: MIGRATION_1, 2: MIGRATION_2, 3: MIGRATION_3 };
 
 export function openDatabase(dbPath: string): Db {
   if (dbPath !== ':memory:') fs.mkdirSync(path.dirname(dbPath), { recursive: true });
@@ -228,6 +236,16 @@ export function migrate(db: Db): void {
     db.exec('BEGIN');
     try {
       db.exec(sql);
+      if (next === 3) {
+        // Hash existing plaintext session tokens in place (M9). Tokens are
+        // 64-char hex; their SHA-256 is also 64-char hex, and user_version
+        // guarantees this runs exactly once, so no double-hashing.
+        const rows = db.prepare('SELECT token FROM sessions').all() as { token: string }[];
+        const upd = db.prepare('UPDATE sessions SET token = ? WHERE token = ?');
+        for (const r of rows) {
+          upd.run(createHash('sha256').update(String(r.token)).digest('hex'), r.token);
+        }
+      }
       db.exec(`PRAGMA user_version = ${next}`);
       db.exec('COMMIT');
     } catch (err) { db.exec('ROLLBACK'); throw err; }

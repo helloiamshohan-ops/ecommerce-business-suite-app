@@ -44,8 +44,11 @@
   --shadow-pop: 0 2px 6px rgba(4, 36, 28, 0.18), 0 14px 34px -16px rgba(4, 36, 28, 0.45);
   --focus-ring: 0 0 0 3px rgba(232, 179, 60, 0.45);
 
-  font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system,
-    "Helvetica Neue", Arial, sans-serif;
+  /* Bengali-capable offline stack (Track E1): Nirmala UI ships with
+     Windows; Hind Siliguri used if installed. */
+  font-family: "Segoe UI Variable Text", "Segoe UI", "Nirmala UI",
+    "Hind Siliguri", system-ui, -apple-system, "Helvetica Neue", Arial,
+    sans-serif;
   font-size: 15px;
   color: var(--ink);
 }
@@ -1888,3 +1891,28 @@ td.actions {
     font-size: 20px;
   }
 }
+
+/* --- i18n (Track E1): Bengali typography + language switcher --- */
+body.lang-bn {
+  font-family: "Nirmala UI", "Hind Siliguri", "Segoe UI Variable Text",
+    "Segoe UI", system-ui, sans-serif;
+  line-height: 1.65;
+}
+body.lang-bn input,
+body.lang-bn textarea,
+body.lang-bn select,
+body.lang-bn button { font-family: inherit; line-height: 1.5; }
+.lang-switch {
+  display: inline-flex; gap: 2px; align-self: flex-start;
+  margin: 0 6px 16px; padding: 2px;
+  border: 1px solid rgba(255, 255, 255, 0.22); border-radius: 999px;
+}
+.lang-switch button {
+  border: 0; background: transparent; color: inherit; cursor: pointer;
+  padding: 3px 12px; border-radius: 999px; font-size: 13px;
+}
+.lang-switch button.active { background: rgba(246, 211, 101, 0.9); color: #04241c; font-weight: 600; }
+/* Letter-spacing/uppercase break Bengali conjunct shaping — disable in BN. */
+body.lang-bn .brand-sub,
+body.lang-bn .vendor-chip,
+body.lang-bn .eyebrow { letter-spacing: normal; text-transform: none; }

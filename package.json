@@ -13,7 +13,16 @@
     "nsis": {
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
-      "oneClick": false
+      "oneClick": false,
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "installerHeaderIcon": "build/icon.ico",
+      "installerHeader": "build/installerHeader.bmp",
+      "installerSidebar": "build/installerSidebar.bmp",
+      "uninstallerSidebar": "build/uninstallerSidebar.bmp",
+      "createStartMenuShortcut": true,
+      "shortcutName": "Zorvian Commerce Suite",
+      "deleteAppDataOnUninstall": false
     },
     "portable": {
       "artifactName": "Zorvian-Portable-${version}.exe"
@@ -66,6 +75,7 @@
     "build:electron": "tsc -p tsconfig.electron.json",
     "build:renderer": "vite build",
     "dev": "vite",
+    "dist:demo:win": "npm run build && electron-builder --win --x64 --publish never --config electron-builder.demo.json",
     "dist:license:win": "npm run build && electron-builder --win --x64 --publish never --config electron-builder.license.json",
     "dist:win": "npm run build && electron-builder --win --x64 --publish never",
     "lint": "tsc -p tsconfig.json --noEmit",
@@ -73,5 +83,5 @@
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.electron.json --noEmit"
   },
-  "version": "0.1.1"
+  "version": "0.2.0"
 }

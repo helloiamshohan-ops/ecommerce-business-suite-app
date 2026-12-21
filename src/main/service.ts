@@ -6,13 +6,24 @@ import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { openDatabase, tx, SCHEMA_VERSION, type Db } from './db';
 import {
-  ApiError, id, nowIso, today, hashPassword, verifyPassword, newToken,
+  ApiError, id, nowIso, today, hashPassword, verifyPassword, verifyPasswordDummy,
+  assertPasswordPolicy, newToken,
   camelToSnake, pub, pubAll, reqString, optString, intField, toCsv, parseCsv,
 } from './helpers';
+import {
+  runAdvancedReport, ADVANCED_REPORT_NAMES, ORDER_DUE_SQL,
+} from './reports';
 import { SEED_ROLES, hasPermission, MODULES, ACTIONS } from '../shared/permissions';
 import { ORDER_STATUSES, type LicensePayload, type OrderStatus } from '../shared/types';
-import { renderPrintHtml, type PrintKind } from './print';
+import { renderPrintHtml, renderBarcodeLabelsHtml, type PrintKind } from './print';
+// Track D (branding): business-logo upload/remove/read; logic in branding.ts.
+import { readLogoDataUrl, uploadLogo, removeLogo, type BrandingDeps } from './branding';
 import { LanHost } from './lan';
+// Track A (demo mode): read-only allowlist, demo DB preparation + seeding.
+import {
+  DEMO_VIEWER_USERNAME, demoReadOnlyError, isDemoReadMethod,
+  prepareDemoDatabaseFile, seedDemoData,
+} from './demo';
 
 export interface DeviceIdentity { fingerprint: string; components?: Record<string, string> }
 export interface ServiceOptions {
@@ -26,6 +37,11 @@ export interface ServiceOptions {
   encodeDeviceId?: (device: DeviceIdentity & { components: Record<string, string> }) => string;
   formatDeviceId?: (fingerprint: string) => string;
   isUsingDevelopmentPublicKey?: () => boolean;
+  /** Demo build: read-only sample data, no license/login. The caller must
+   *  pass a dedicated demo database path (zorvian-demo.db); the normal
+   *  database is never opened in demo mode. Set only from the packaged
+   *  `zorvianDemo` flag (or ZORVIAN_DEMO=1 unpackaged) in index.ts. */
+  demo?: boolean;
 }
 
 type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -56,6 +72,13 @@ function containsToken(value: unknown, depth = 0): boolean {
 
 const PUBLIC_METHODS = new Set(['system.status', 'system.activate', 'system.setupBusiness', 'auth.login']);
 
+/** Session policy (SECURITY_REVIEW M9): 24 h absolute lifetime, 12 h idle
+ *  timeout. Only the SHA-256 hash of the bearer token is stored. */
+export const SESSION_ABSOLUTE_MS = 24 * 3600_000;
+export const SESSION_IDLE_MS = 12 * 3600_000;
+export const hashSessionToken = (token: string): string =>
+  createHash('sha256').update(token).digest('hex');
+
 /** How a call reached the service. `viaLan` calls come from the embedded
  *  HTTP host (another PC); local calls come from this PC's renderer via IPC. */
 export interface DispatchContext { viaLan?: boolean; remoteAddress?: string }
@@ -81,6 +104,8 @@ const METHOD_PERMISSIONS: Record<string, [string, string] | null> = {
   'orders.setStatus': ['orders', 'edit'], 'orders.duplicate': ['orders', 'create'],
   'orders.cancel': ['orders', 'edit'], 'orders.bulkStatus': ['orders', 'edit'],
   'orders.exportCsv': ['orders', 'export'],
+  // Track C: read-only order timeline (demo-allowlisted explicitly).
+  'orders.getTimeline': ['orders', 'view'],
   'purchases.list': ['purchases', 'view'], 'purchases.get': ['purchases', 'view'],
   'purchases.create': ['purchases', 'create'],
   // Paying a supplier moves money out: requires edit, never view (H2).
@@ -96,11 +121,15 @@ const METHOD_PERMISSIONS: Record<string, [string, string] | null> = {
   'returns.list': ['returns', 'view'], 'returns.create': ['returns', 'create'],
   'inventory.adjust': ['inventory', 'edit'], 'inventory.movements': ['inventory', 'view'],
   'reports.run': ['reports', 'view'], 'reports.exportCsv': ['reports', 'export'],
+  // Track C: full CSV export pack (read-only; demo-allowlisted explicitly).
+  'reports.exportPack': ['reports', 'export'],
   'users.list': ['users', 'view'], 'users.create': ['users', 'create'],
   'users.update': ['users', 'edit'], 'users.delete': ['users', 'delete'],
   'roles.list': ['users', 'view'], 'roles.create': ['users', 'create'],
   'roles.update': ['users', 'edit'], 'roles.delete': ['users', 'delete'],
   'settings.get': ['settings', 'view'], 'settings.update': ['settings', 'manage'],
+  // Track D: logo changes are settings mutations (same gate as settings.update).
+  'settings.uploadLogo': ['settings', 'manage'], 'settings.removeLogo': ['settings', 'manage'],
   'backup.create': ['settings', 'manage'], 'backup.list': ['settings', 'view'],
   'backup.restore': ['settings', 'manage'],
   'lan.startHost': ['settings', 'manage'], 'lan.stopHost': ['settings', 'manage'],
@@ -156,11 +185,22 @@ export class ZorvianService {
   private deviceCache: (DeviceIdentity & { components: Record<string, string> }) | null = null;
   private autoBackupTimer: ReturnType<typeof setInterval> | null = null;
   private autoBackupRunning = false;
+  /** True only in the demo build. Fixed at construction; no runtime toggle. */
+  readonly demo: boolean;
 
   constructor(opts: ServiceOptions) {
     this.opts = opts;
+    this.demo = opts.demo === true;
     fs.mkdirSync(opts.dataDir, { recursive: true });
+    // Demo database is disposable sample data in its own file: reset it if
+    // corrupt / schema-mismatched / seeded by an older seed version, then
+    // seed on first run. The normal database path is never touched here.
+    if (this.demo) prepareDemoDatabaseFile(opts.dbPath);
     this.db = openDatabase(opts.dbPath);
+    if (this.demo) {
+      try { seedDemoData(this.db); }
+      catch (err) { try { this.db.close(); } catch { /* ignore */ } throw err; }
+    }
   }
   close(): void {
     this.stopAutoBackup();
@@ -219,7 +259,34 @@ export class ZorvianService {
   /** License gate + authentication + RBAC. Returns the user (null for public
    *  methods). Throws ApiError on any failure. Used by dispatch() and by the
    *  LAN idempotency layer, which must authenticate BEFORE serving a cache. */
+  /** The seeded read-only viewer identity demo calls act as (no token, no
+   *  license). Permissions are view/print/export only; dispatch additionally
+   *  hard-blocks every non-read method, so this role can never mutate. */
+  private demoUser(): Row {
+    const row = this.one(
+      `SELECT u.*, r.name AS role_name, r.permissions, r.is_owner AS role_is_owner
+       FROM users u JOIN roles r ON r.id = u.role_id
+       WHERE u.username = ? AND u.deleted_at IS NULL`, DEMO_VIEWER_USERNAME);
+    if (!row) {
+      return { id: 'demo-viewer', username: DEMO_VIEWER_USERNAME, name: 'Demo Viewer',
+        role_id: null, role_name: 'Demo Viewer', role_is_owner: 0, permissions: {}, active: 1 };
+    }
+    try { row.permissions = JSON.parse(String(row.permissions)); } catch { row.permissions = {}; }
+    return row;
+  }
+
   private async authorize(method: string, params: Params): Promise<Row | null> {
+    if (this.demo) {
+      // Read-only enforcement BEFORE any handler, license or auth check:
+      // only allowlisted read methods run, as the demo viewer, with no
+      // token and no activation. Everything else (including LAN host/
+      // connect, backup create/restore, logo upload, login) is rejected.
+      if (!isDemoReadMethod(method)) throw demoReadOnlyError(method);
+      if (requiredPermission(method) === undefined) {
+        throw new ApiError(`Unknown method: ${method}`, 'UNKNOWN_METHOD');
+      }
+      return this.demoUser();
+    }
     const perm = requiredPermission(method);
     if (perm === undefined) throw new ApiError(`Unknown method: ${method}`, 'UNKNOWN_METHOD');
     const lic = await this.licenseState();
@@ -237,8 +304,11 @@ export class ZorvianService {
   }
 
   async dispatch(method: string, params: Params = {}, ctx: DispatchContext = {}): Promise<unknown> {
+    // Demo mode never serves or joins a LAN: host start/connect are already
+    // rejected as mutations, and any RPC arriving over HTTP is refused too.
+    if (this.demo && ctx.viaLan) throw demoReadOnlyError(method);
     // LAN client mode: forward everything except local system/lan methods.
-    if (!ctx.viaLan && this.mode === 'client' && this.hostUrl &&
+    if (!this.demo && !ctx.viaLan && this.mode === 'client' && this.hostUrl &&
         !method.startsWith('lan.') && method !== 'system.status' &&
         method !== 'system.activate' && method !== 'system.setupBusiness') {
       const lic = await this.licenseState();
@@ -247,7 +317,8 @@ export class ZorvianService {
     }
     const user = await this.authorize(method, params);
     const result = await this.route(method, params, user, ctx);
-    if (user && !/\.(list|get|summary|run|status|movements)$/.test(method) && method !== 'auth.me') {
+    // Demo reads must not write anything, not even audit rows.
+    if (!this.demo && user && !/\.(list|get|getTimeline|summary|run|status|movements)$/.test(method) && method !== 'auth.me') {
       this.audit(user.id, method, method.split('.')[0], (params.id as string) ?? undefined);
     }
     return result;
@@ -280,7 +351,8 @@ export class ZorvianService {
     const idem = typeof params._idem === 'string' && params._idem ? params._idem : null;
     const cacheable = !!idem && !method.startsWith('auth.') && !method.startsWith('system.') &&
       !method.startsWith('backup.') &&
-      !/\.(list|get|summary|run|status|movements)$/.test(method);
+      // Reads/exports are never cached (exportPack/exportCsv carry bulk data).
+      !/\.(list|get|getTimeline|summary|run|status|movements|exportCsv|exportPack)$/.test(method);
     if (!cacheable) return this.dispatch(method, params, ctx);
 
     const user = await this.authorize(method, params); // auth first, always
@@ -324,14 +396,30 @@ export class ZorvianService {
 
   private authenticate(token: unknown): Row {
     if (typeof token !== 'string' || !token) throw new ApiError('Not signed in', 'UNAUTHORIZED');
+    // M9: sessions store only the SHA-256 hash of the bearer token.
+    const tokenHash = hashSessionToken(token);
     const row = this.one(
-      `SELECT u.*, r.name AS role_name, r.permissions AS permissions, r.is_owner AS role_is_owner, s.expires_at AS session_expires
+      `SELECT u.*, r.name AS role_name, r.permissions AS permissions, r.is_owner AS role_is_owner,
+              s.expires_at AS session_expires, s.created_at AS session_created, s.last_seen_at AS session_last_seen
        FROM sessions s JOIN users u ON u.id = s.user_id JOIN roles r ON r.id = u.role_id
-       WHERE s.token = ? AND u.active = 1 AND u.deleted_at IS NULL`, token);
+       WHERE s.token = ? AND u.active = 1 AND u.deleted_at IS NULL`, tokenHash);
     if (!row) throw new ApiError('Session is invalid. Please sign in again.', 'UNAUTHORIZED');
-    if (new Date(String(row.session_expires)).getTime() < Date.now()) {
-      this.run('DELETE FROM sessions WHERE token = ?', token);
+    const now = Date.now();
+    if (new Date(String(row.session_expires)).getTime() < now) {
+      this.run('DELETE FROM sessions WHERE token = ?', tokenHash);
       throw new ApiError('Session expired. Please sign in again.', 'UNAUTHORIZED');
+    }
+    // Idle timeout: last activity (falling back to creation) older than
+    // SESSION_IDLE_MS ends the session even inside the absolute lifetime.
+    const lastSeen = Date.parse(String(row.session_last_seen ?? row.session_created));
+    if (Number.isFinite(lastSeen) && now - lastSeen > SESSION_IDLE_MS) {
+      this.run('DELETE FROM sessions WHERE token = ?', tokenHash);
+      throw new ApiError('Session expired after inactivity. Please sign in again.', 'UNAUTHORIZED');
+    }
+    // Refresh activity at most once a minute to avoid a write per RPC.
+    if (!Number.isFinite(lastSeen) || now - lastSeen > 60_000) {
+      try { this.run('UPDATE sessions SET last_seen_at = ? WHERE token = ?', nowIso(), tokenHash); }
+      catch { /* activity tracking must never break a request */ }
     }
     try { row.permissions = JSON.parse(String(row.permissions)); } catch { row.permissions = {}; }
     return row;
@@ -348,7 +436,11 @@ export class ZorvianService {
       case 'system.activate': return this.activate(p);
       case 'system.setupBusiness': return this.setupBusiness(p);
       case 'auth.login': return this.login(p, ctx);
-      case 'auth.logout': this.run('DELETE FROM sessions WHERE token = ?', p._token); return { ok: true };
+      case 'auth.logout':
+        if (typeof p._token === 'string') {
+          this.run('DELETE FROM sessions WHERE token = ?', hashSessionToken(p._token));
+        }
+        return { ok: true };
       case 'auth.me': return this.publicUser(user as Row);
       case 'auth.changePassword': return this.changePassword(p, user as Row);
       case 'dashboard.summary': return this.dashboard(p);
@@ -361,6 +453,7 @@ export class ZorvianService {
       case 'orders.cancel': return this.orderSetStatus({ ...p, status: 'cancelled' }, user as Row);
       case 'orders.bulkStatus': return this.ordersBulkStatus(p, user as Row);
       case 'orders.exportCsv': return { csv: this.ordersCsv(p) };
+      case 'orders.getTimeline': return this.orderTimeline(reqString(p.id ?? p.orderId, 'id'));
       case 'purchases.list': return this.purchasesList(p);
       case 'purchases.get': return this.purchaseGet(reqString(p.id, 'id'));
       case 'purchases.create': return this.purchaseCreate(p, user as Row);
@@ -386,6 +479,7 @@ export class ZorvianService {
       case 'inventory.movements': return this.inventoryMovements(p);
       case 'reports.run': return this.reportRun(p);
       case 'reports.exportCsv': { const r = this.reportRun(p); return { csv: toCsv(r.columns, r.rows) }; }
+      case 'reports.exportPack': return this.exportPack(p);
       case 'users.list': return pubAll(this.all(
         `SELECT u.id,u.username,u.name,u.role_id,u.active,u.created_at,r.name AS role_name
          FROM users u JOIN roles r ON r.id=u.role_id WHERE u.deleted_at IS NULL ORDER BY u.name`));
@@ -398,6 +492,9 @@ export class ZorvianService {
       case 'roles.delete': return this.roleDelete(p, user as Row);
       case 'settings.get': return this.settingsGet();
       case 'settings.update': return this.settingsUpdate(p);
+      // Track D (branding)
+      case 'settings.uploadLogo': return uploadLogo(this.brandingDeps(), p.dataUrl);
+      case 'settings.removeLogo': return removeLogo(this.brandingDeps());
       case 'backup.create': return this.backupCreate(p, ctx);
       case 'backup.list': return pubAll(this.all('SELECT * FROM backups ORDER BY created_at DESC'));
       case 'backup.restore': return this.backupRestore(p);
@@ -417,9 +514,27 @@ export class ZorvianService {
 
   // ---------- system / auth ----------
   private async systemStatus(ctx: DispatchContext = {}, p: Params = {}): Promise<unknown> {
-    const lic = await this.licenseState();
     const biz = this.business();
     const version = this.opts.version ?? '0.1.0';
+    if (this.demo) {
+      // Demo: no activation, no device fingerprint, no login. The renderer
+      // uses demo/readOnly to skip login and disable editing controls.
+      if (ctx.viaLan) {
+        return { licensed: true, demo: true, readOnly: true,
+          needsSetup: !biz, version, mode: 'standalone' };
+      }
+      return {
+        licensed: true, demo: true, readOnly: true,
+        license: { businessName: biz ? String(biz.name) : 'Zorvian Demo',
+          type: 'demo', expiresAt: null },
+        deviceId: 'DEMO', deviceDisplayId: 'DEMO',
+        developmentKeyWarning: false,
+        mode: 'standalone', hostUrl: null,
+        business: biz ? pub(biz) : null, needsSetup: !biz,
+        version,
+      };
+    }
+    const lic = await this.licenseState();
     if (ctx.viaLan) {
       // SECURITY (M2): over the LAN, unauthenticated callers learn only that
       // this is a Zorvian host and whether it is licensed/set up. Business
@@ -427,10 +542,12 @@ export class ZorvianService {
       let authed = false;
       try { this.authenticate(p._token); authed = true; } catch { authed = false; }
       if (!authed) {
-        return { licensed: lic.licensed, needsSetup: !biz, version, mode: 'host' };
+        return { licensed: lic.licensed, demo: false, readOnly: false,
+          needsSetup: !biz, version, mode: 'host' };
       }
       return {
-        licensed: lic.licensed, needsSetup: !biz, version, mode: 'host',
+        licensed: lic.licensed, demo: false, readOnly: false,
+        needsSetup: !biz, version, mode: 'host',
         business: biz ? pub(biz) : null,
         license: lic.payload ? {
           businessName: lic.payload.businessName, type: lic.payload.type,
@@ -443,7 +560,8 @@ export class ZorvianService {
     // business + needsSetup. Device component hashes are not exposed.
     const dev = await this.device();
     return {
-      licensed: lic.licensed, license: lic.payload, licenseReason: lic.reason,
+      licensed: lic.licensed, demo: false, readOnly: false,
+      license: lic.payload, licenseReason: lic.reason,
       deviceId: this.opts.encodeDeviceId ? this.opts.encodeDeviceId(dev) : dev.fingerprint,
       deviceDisplayId: this.opts.formatDeviceId ? this.opts.formatDeviceId(dev.fingerprint) : dev.fingerprint,
       developmentKeyWarning: this.opts.isUsingDevelopmentPublicKey
@@ -484,7 +602,7 @@ export class ZorvianService {
     const businessName = reqString(p.businessName, 'businessName');
     const adminUsername = reqString(p.adminUsername, 'adminUsername').toLowerCase();
     const adminPassword = reqString(p.adminPassword, 'adminPassword');
-    if (adminPassword.length < 6) throw new ApiError('Admin password must be at least 6 characters.');
+    assertPasswordPolicy(adminPassword, 'Admin password');
     const boundId = this.setting('bound_business_id');
     const bizId = boundId ?? id();
     tx(this.db, () => {
@@ -553,6 +671,9 @@ export class ZorvianService {
       `SELECT u.*, r.name AS role_name, r.permissions, r.is_owner AS role_is_owner
        FROM users u JOIN roles r ON r.id=u.role_id
        WHERE u.username = ? AND u.deleted_at IS NULL`, username);
+    // M4: unknown usernames still pay the scrypt cost (dummy verify) so
+    // response timing does not reveal whether the account exists.
+    if (!row) verifyPasswordDummy(password);
     if (!row || !verifyPassword(password, String(row.password_hash))) {
       const failures = Number(attempt?.failures ?? 0) + 1;
       const lockMinutes = failures >= 5 ? Math.min(60, 5 * 2 ** (failures - 5)) : 0;
@@ -571,9 +692,11 @@ export class ZorvianService {
     if (!row.active) throw new ApiError('This user account is disabled.', 'USER_DISABLED');
     this.run('DELETE FROM login_attempts WHERE username = ? AND source = ?', username, source);
     const token = newToken();
-    const expires = new Date(Date.now() + 24 * 3600 * 1000).toISOString();
+    const expires = new Date(Date.now() + SESSION_ABSOLUTE_MS).toISOString();
+    // M9: store only the token hash; the raw token exists solely in the
+    // login response / client.
     this.run('INSERT INTO sessions(token,user_id,created_at,expires_at,last_seen_at) VALUES(?,?,?,?,?)',
-      token, row.id, nowIso(), expires, nowIso());
+      hashSessionToken(token), row.id, nowIso(), expires, nowIso());
     try { row.permissions = JSON.parse(String(row.permissions)); } catch { row.permissions = {}; }
     this.audit(row.id, 'auth.login', 'user', row.id);
     return { token, user: this.publicUser(row), expiresAt: expires };
@@ -581,10 +704,11 @@ export class ZorvianService {
   private changePassword(p: Params, user: Row): unknown {
     const current = reqString(p.currentPassword, 'currentPassword');
     const next = reqString(p.newPassword, 'newPassword');
-    if (next.length < 6) throw new ApiError('New password must be at least 6 characters.');
+    assertPasswordPolicy(next, 'New password');
     if (!verifyPassword(current, String(user.password_hash))) throw new ApiError('Current password is incorrect.');
     this.run('UPDATE users SET password_hash = ? WHERE id = ?', hashPassword(next), user.id);
-    this.run('DELETE FROM sessions WHERE user_id = ? AND token != ?', user.id, p._token);
+    this.run('DELETE FROM sessions WHERE user_id = ? AND token != ?', user.id,
+      typeof p._token === 'string' ? hashSessionToken(p._token) : '');
     return { ok: true };
   }
 
@@ -736,9 +860,9 @@ export class ZorvianService {
     return prefix + String(next).padStart(5, '0');
   }
   private customerStats(customerId: string): Row {
-    const r = this.one(`SELECT COUNT(*) AS orders, COALESCE(SUM(total_paisa),0) AS total_value,
-      COALESCE(SUM(CASE WHEN status NOT IN ('cancelled','returned') THEN MAX(total_paisa-paid_paisa,0) ELSE 0 END),0) AS due
-      FROM orders WHERE customer_id=? AND deleted_at IS NULL`, customerId) as Row;
+    const r = this.one(`SELECT COUNT(*) AS orders, COALESCE(SUM(o.total_paisa),0) AS total_value,
+      COALESCE(SUM(CASE WHEN o.status NOT IN ('cancelled','returned') THEN ${ORDER_DUE_SQL} ELSE 0 END),0) AS due
+      FROM orders o WHERE o.customer_id=? AND o.deleted_at IS NULL`, customerId) as Row;
     const returns = this.one('SELECT COUNT(*) AS n FROM returns r JOIN orders o ON o.id=r.order_id WHERE o.customer_id=?', customerId) as Row;
     return { totalOrders: Number(r.orders), totalPurchaseValuePaisa: Number(r.total_value),
       outstandingDuePaisa: Number(r.due), returnCount: Number(returns.n),
@@ -949,7 +1073,13 @@ export class ZorvianService {
     o.history = pubAll(this.all('SELECT * FROM order_status_history WHERE order_id=? ORDER BY created_at', orderId));
     o.payments = pubAll(this.all('SELECT * FROM payments WHERE order_id=? ORDER BY created_at', orderId));
     o.shipments = pubAll(this.all('SELECT * FROM shipments WHERE order_id=? ORDER BY created_at', orderId));
-    o.codAmountPaisa = Math.max(0, Number(o.total_paisa) - Number(o.paid_paisa));
+    // Amount still to collect FROM THE CUSTOMER: delivered COD held by the
+    // courier is not collectable again (customer already paid at the door).
+    const courierHeld = (o.shipments as Row[])
+      .filter((sh) => sh.status === 'delivered')
+      .reduce((sum, sh) => sum + Math.max(0, Number(sh.cod_amount_paisa) - Number(sh.settled_amount_paisa)), 0);
+    o.codAmountPaisa = Math.max(0, Number(o.total_paisa) - Number(o.paid_paisa) - courierHeld);
+    o.duePaisa = o.codAmountPaisa;
     return o;
   }
 
@@ -1050,7 +1180,10 @@ export class ZorvianService {
   private ensureShipment(orderId: string, p: Params, user: Row): Row {
     const existing = this.one('SELECT * FROM shipments WHERE order_id=? ORDER BY created_at DESC LIMIT 1', orderId);
     const order = this.orderRow(orderId);
-    const cod = Math.max(0, Number(order.total_paisa) - Number(order.paid_paisa));
+    // cod_amount is the ORIGINAL receivable; orders.paid_paisa includes
+    // settled COD, so re-derive as settled + still-unpaid balance.
+    const cod = Number(existing?.settled_amount_paisa ?? 0) +
+      Math.max(0, Number(order.total_paisa) - Number(order.paid_paisa));
     if (existing) {
       this.run(`UPDATE shipments SET courier_id=COALESCE(?,courier_id), tracking_id=COALESCE(?,tracking_id),
                 courier_charge_paisa=?, cod_amount_paisa=?, updated_at=? WHERE id=?`,
@@ -1154,10 +1287,11 @@ export class ZorvianService {
     const shipment = this.one('SELECT * FROM shipments WHERE order_id=? ORDER BY created_at DESC LIMIT 1', orderId)
       ?? (fresh.courier_id ? this.ensureShipment(orderId, {}, user) : null);
     if (shipment) {
-      const cod = Math.max(0, Number(fresh.total_paisa) - Number(fresh.paid_paisa));
+      const outstanding = Math.max(0, Number(fresh.total_paisa) - Number(fresh.paid_paisa));
+      const cod = Number(shipment.settled_amount_paisa ?? 0) + outstanding;
       this.run(`UPDATE shipments SET cod_amount_paisa=?, status='delivered', delivered_at=?,
                 collection_status=CASE WHEN ? > 0 THEN 'pending' ELSE 'collected' END, updated_at=? WHERE id=?`,
-        cod, nowIso(), cod, nowIso(), shipment.id);
+        cod, nowIso(), outstanding, nowIso(), shipment.id);
       const charge = Number(shipment.courier_charge_paisa);
       if (charge > 0) {
         const already = this.one("SELECT id FROM expenses WHERE ref_type='shipment' AND ref_id=? AND deleted_at IS NULL", shipment.id);
@@ -1357,10 +1491,13 @@ export class ZorvianService {
         note: optString(p.note), date: optString(p.date) ?? today(), userId: user.id,
         ledgerCategory: optString(p.category) ?? (direction === 'in' ? 'collection' : 'payment'),
       });
-      // Keep shipment COD in sync with what the customer still owes.
+      // Keep shipment COD in sync: cod = settled + still-unpaid balance
+      // (paid_paisa includes settled COD, so a direct payment must not
+      // erase the already-settled part of the receivable).
       if (orderId) {
         const o = this.orderRow(orderId);
-        this.run(`UPDATE shipments SET cod_amount_paisa=?, updated_at=? WHERE order_id=?
+        this.run(`UPDATE shipments SET cod_amount_paisa =
+                    settled_amount_paisa + ?, updated_at=? WHERE order_id=?
                   AND settlement_status != 'settled'`,
           Math.max(0, Number(o.total_paisa) - Number(o.paid_paisa)), nowIso(), orderId);
       }
@@ -1537,7 +1674,15 @@ export class ZorvianService {
           newSettled, fully ? 'settled' : 'partial', fully ? 1 : 0, nowIso(), s.id);
         if (alloc > 0) {
           // COD cash arriving from courier: cash movement only, NOT revenue
-          // (revenue was recognised on delivery) and not a customer payment.
+          // (revenue was recognised on delivery). It IS money received
+          // toward the order, so paid_paisa rises by the allocation —
+          // otherwise dashboard customer-due keeps counting settled COD as
+          // still owed by the customer. Shortfall (expected - amount) is
+          // not added: it is expensed below, and the unsettled remainder
+          // keeps customer-due at zero via ORDER_DUE_SQL.
+          this.run('UPDATE orders SET paid_paisa = paid_paisa + ? WHERE id = ?',
+            alloc, s.order_id);
+          // Payment row records the courier as payer (not the customer).
           this.run(`INSERT INTO payments(id,direction,party_type,party_id,order_id,amount_paisa,method,account_id,note,date,ref_type,ref_id,user_id,created_at)
                     VALUES(?,'in','courier',?,?,?,?,?,?,?,?,?,?,?)`,
             id(), courierId, s.order_id, alloc, method, accountId,
@@ -1755,9 +1900,11 @@ export class ZorvianService {
     const courierPending = this.one(
       `SELECT COALESCE(SUM(cod_amount_paisa - settled_amount_paisa),0) AS total FROM shipments
        WHERE status='delivered' AND settlement_status != 'settled'`) as Row;
+    // Customer due excludes delivered COD held by couriers (receivable,
+    // shown separately as courierPending) — counting both double-counts.
     const customerDue = this.one(
-      `SELECT COALESCE(SUM(MAX(total_paisa-paid_paisa,0)),0) AS total FROM orders
-       WHERE deleted_at IS NULL AND status NOT IN ('cancelled','returned')`) as Row;
+      `SELECT COALESCE(SUM(${ORDER_DUE_SQL}),0) AS total FROM orders o
+       WHERE o.deleted_at IS NULL AND o.status NOT IN ('cancelled','returned')`) as Row;
     const supplierDue = this.one(
       'SELECT COALESCE(SUM(total_paisa-paid_paisa),0) AS total FROM purchases') as Row;
     const dailySeries = this.all(
@@ -1776,6 +1923,13 @@ export class ZorvianService {
       Number((this.one(`SELECT COUNT(*) AS n FROM shipments WHERE status='delivered'
                          AND settlement_status!='settled' AND cod_amount_paisa>settled_amount_paisa`) as Row).n));
     push('failed_delivery', 'Returned parcels', byStatus.returned);
+    push('customer_due', 'Customers with outstanding due (see customer-due-reminders report)',
+      Number((this.one(`SELECT COUNT(*) AS n FROM (
+                          SELECT COALESCE(o.customer_id, o.phone) AS party
+                          FROM orders o
+                          WHERE o.deleted_at IS NULL
+                            AND o.status NOT IN ('cancelled','returned')
+                          GROUP BY party HAVING SUM(${ORDER_DUE_SQL}) > 0)`) as Row).n));
     const autoErr = this.settingJson<{ at: string; message: string } | null>('autoBackupLastError', null);
     if (autoErr?.message) {
       notifications.push({ type: 'auto_backup_failed',
@@ -1808,6 +1962,12 @@ export class ZorvianService {
   private reportRun(p: Params): { name: string; columns: string[]; rows: Row[]; totals: Record<string, number> } {
     const name = String(p.name ?? '').toLowerCase().replace(/_/g, '-');
     const { from, to } = this.range(p);
+    // Track C advanced reports (src/main/reports.ts).
+    const advanced = runAdvancedReport(
+      { all: (sql, ...args) => this.all(sql, ...args),
+        one: (sql, ...args) => this.one(sql, ...args) },
+      name, p, from, to);
+    if (advanced) return advanced;
     const mk = (columns: string[], rows: Row[], totalCols: string[] = []): { name: string; columns: string[]; rows: Row[]; totals: Record<string, number> } => {
       const totals: Record<string, number> = {};
       for (const c of totalCols) totals[c] = rows.reduce((s, r) => s + Number(r[c] ?? 0), 0);
@@ -1840,20 +2000,30 @@ export class ZorvianService {
                     FROM orders WHERE revenue_recognized=1 AND date(delivered_at) BETWEEN ? AND ?
                     GROUP BY year ORDER BY year`, from, to), ['orders', 'revenue_paisa']);
       case 'sales-by-product': case 'product-sales':
-        return mk(['product_name', 'qty_sold', 'revenue_paisa', 'cogs_paisa'],
-          this.all(`SELECT oi.product_name, SUM(oi.qty) AS qty_sold, SUM(oi.total_paisa) AS revenue_paisa,
-                    SUM(oi.cogs_paisa) AS cogs_paisa FROM order_items oi JOIN orders o ON o.id=oi.order_id
+        return mk(['product_name', 'sku', 'category', 'orders', 'qty_sold', 'revenue_paisa',
+            'cogs_paisa', 'gross_profit_paisa'],
+          this.all(`SELECT oi.product_name, pr.sku, COALESCE(c.name,'Uncategorised') AS category,
+                    COUNT(DISTINCT o.id) AS orders, SUM(oi.qty) AS qty_sold,
+                    SUM(oi.total_paisa) AS revenue_paisa, SUM(oi.cogs_paisa) AS cogs_paisa,
+                    SUM(oi.total_paisa - oi.cogs_paisa) AS gross_profit_paisa
+                    FROM order_items oi JOIN orders o ON o.id=oi.order_id
+                    LEFT JOIN products pr ON pr.id=oi.product_id
+                    LEFT JOIN categories c ON c.id=pr.category_id
                     WHERE o.revenue_recognized=1 AND date(o.delivered_at) BETWEEN ? AND ?
-                    GROUP BY oi.product_name ORDER BY revenue_paisa DESC`, from, to),
-          ['qty_sold', 'revenue_paisa', 'cogs_paisa']);
+                    GROUP BY oi.product_id, oi.product_name ORDER BY revenue_paisa DESC`, from, to),
+          ['orders', 'qty_sold', 'revenue_paisa', 'cogs_paisa', 'gross_profit_paisa']);
       case 'sales-by-category': case 'category-sales':
-        return mk(['category', 'qty_sold', 'revenue_paisa'],
-          this.all(`SELECT COALESCE(c.name,'Uncategorised') AS category, SUM(oi.qty) AS qty_sold,
-                    SUM(oi.total_paisa) AS revenue_paisa FROM order_items oi
+        return mk(['category', 'orders', 'qty_sold', 'revenue_paisa', 'cogs_paisa', 'gross_profit_paisa'],
+          this.all(`SELECT COALESCE(c.name,'Uncategorised') AS category,
+                    COUNT(DISTINCT o.id) AS orders, SUM(oi.qty) AS qty_sold,
+                    SUM(oi.total_paisa) AS revenue_paisa, SUM(oi.cogs_paisa) AS cogs_paisa,
+                    SUM(oi.total_paisa - oi.cogs_paisa) AS gross_profit_paisa
+                    FROM order_items oi
                     JOIN orders o ON o.id=oi.order_id LEFT JOIN products pr ON pr.id=oi.product_id
                     LEFT JOIN categories c ON c.id=pr.category_id
                     WHERE o.revenue_recognized=1 AND date(o.delivered_at) BETWEEN ? AND ?
-                    GROUP BY category ORDER BY revenue_paisa DESC`, from, to), ['qty_sold', 'revenue_paisa']);
+                    GROUP BY category ORDER BY revenue_paisa DESC`, from, to),
+          ['orders', 'qty_sold', 'revenue_paisa', 'cogs_paisa', 'gross_profit_paisa']);
       case 'purchases':
         return mk(['date', 'supplier_name', 'total_paisa', 'paid_paisa', 'due_paisa'],
           this.all(`SELECT pu.date, s.name AS supplier_name, pu.total_paisa, pu.paid_paisa,
@@ -1878,7 +2048,7 @@ export class ZorvianService {
           this.all(`SELECT c.name, c.phone, c.category, COUNT(o.id) AS orders,
                     COALESCE(SUM(o.total_paisa),0) AS total_value_paisa,
                     COALESCE(SUM(CASE WHEN o.status NOT IN ('cancelled','returned')
-                      THEN MAX(o.total_paisa-o.paid_paisa,0) ELSE 0 END),0) AS due_paisa
+                      THEN ${ORDER_DUE_SQL} ELSE 0 END),0) AS due_paisa
                     FROM customers c LEFT JOIN orders o ON o.customer_id=c.id AND o.deleted_at IS NULL
                     WHERE c.deleted_at IS NULL GROUP BY c.id ORDER BY total_value_paisa DESC`),
           ['orders', 'total_value_paisa', 'due_paisa']);
@@ -1950,7 +2120,7 @@ export class ZorvianService {
           ['cash_in_paisa', 'cash_out_paisa', 'net_paisa']);
       case 'customer-due':
         return mk(['name', 'phone', 'due_paisa'],
-          this.all(`SELECT c.name, c.phone, SUM(MAX(o.total_paisa-o.paid_paisa,0)) AS due_paisa
+          this.all(`SELECT c.name, c.phone, SUM(${ORDER_DUE_SQL}) AS due_paisa
                     FROM orders o JOIN customers c ON c.id=o.customer_id
                     WHERE o.deleted_at IS NULL AND o.status NOT IN ('cancelled','returned')
                     GROUP BY c.id HAVING due_paisa > 0 ORDER BY due_paisa DESC`), ['due_paisa']);
@@ -1975,7 +2145,8 @@ export class ZorvianService {
         throw new ApiError(`Unknown report: ${name}. Available: sales, weekly-sales, monthly-sales, yearly-sales, ` +
           'sales-by-product, sales-by-category, purchases, inventory, stock-movements, customers, suppliers, ' +
           'courier, courier-pending, cod, advance-payments, expenses, income, profit-loss, cash-flow, ' +
-          'customer-due, supplier-due, returns, refunds, user-activity');
+          'customer-due, supplier-due, returns, refunds, user-activity, ' +
+          ADVANCED_REPORT_NAMES.join(', '));
     }
   }
 
@@ -2056,7 +2227,7 @@ export class ZorvianService {
     const data = (p.data ?? p) as Params;
     const username = reqString(data.username, 'username').toLowerCase();
     const password = reqString(data.password, 'password');
-    if (password.length < 6) throw new ApiError('Password must be at least 6 characters.');
+    assertPasswordPolicy(password);
     const role = this.roleByRef(data);
     this.assertCanGrantRole(actor, role);
     const userId = id();
@@ -2096,7 +2267,7 @@ export class ZorvianService {
       if (userId !== actor.id && !actorIsOwner && !hasPermission(actor.permissions, 'users', 'manage')) {
         throw new ApiError('Only the Owner or a user manager can reset another user\'s password.', 'FORBIDDEN');
       }
-      if (String(data.password).length < 6) throw new ApiError('Password must be at least 6 characters.');
+      assertPasswordPolicy(String(data.password));
       this.run('UPDATE users SET password_hash=? WHERE id=?', hashPassword(String(data.password)), userId);
       this.run('DELETE FROM sessions WHERE user_id=?', userId);
       this.run('DELETE FROM login_attempts WHERE username = ?', existing.username);
@@ -2197,6 +2368,8 @@ export class ZorvianService {
     'theme', 'printHeader', 'printFooter', 'headerText', 'footerText',
     'returnPolicy', 'printFontSize', 'printAlignment', 'printMarginMm',
     'thermalWidth', 'lowStockThreshold', 'backupDir', 'autoBackup',
+    // Track C/E1: UI language persistence + invoice template variant.
+    'language', 'invoiceTemplate',
     'autoBackupIntervalHours', 'autoBackupKeep',
     // Business-profile fields (also mirrored onto the businesses row):
     'businessName', 'name', 'ownerName', 'phone', 'email', 'website', 'logo', 'address',
@@ -2209,7 +2382,26 @@ export class ZorvianService {
       try { out[String(r.key)] = JSON.parse(String(r.value)); } catch { out[String(r.key)] = r.value; }
     }
     out.business = this.business() ? pub(this.business()) : null;
+    // Track D: current business logo as a data URL (null when unset).
+    out.logoDataUrl = readLogoDataUrl(this.brandingDeps());
     return out;
+  }
+  // Track D (branding): dependencies for src/main/branding.ts.
+  private brandingDeps(): BrandingDeps {
+    return {
+      dataDir: this.opts.dataDir,
+      getSetting: (k) => this.setting(k),
+      setSetting: (k, v) => this.setSetting(k, v),
+      deleteSetting: (k) => this.run('DELETE FROM settings WHERE key = ?', k),
+      getLegacyLogo: () => {
+        const biz = this.business();
+        return (biz?.logo as string | null) ?? this.settingJson<string | null>('logo', null);
+      },
+      clearLegacyLogo: () => {
+        this.run("DELETE FROM settings WHERE key = 'logo'");
+        this.run('UPDATE businesses SET logo = NULL');
+      },
+    };
   }
   private settingsUpdate(p: Params): unknown {
     const data = (p.data ?? p) as Params;
@@ -2237,6 +2429,13 @@ export class ZorvianService {
     }
     if (data.autoBackup !== undefined && typeof data.autoBackup !== 'boolean') {
       throw new ApiError('autoBackup must be a boolean');
+    }
+    if (data.language !== undefined && !['en', 'bn'].includes(String(data.language))) {
+      throw new ApiError("language must be 'en' or 'bn'");
+    }
+    if (data.invoiceTemplate !== undefined &&
+        !['standard', 'compact'].includes(String(data.invoiceTemplate))) {
+      throw new ApiError("invoiceTemplate must be 'standard' or 'compact'");
     }
     tx(this.db, () => {
       for (const [k, v] of Object.entries(data)) {
@@ -2355,6 +2554,7 @@ export class ZorvianService {
    * the app. LAN clients never auto-backup (the host owns the database).
    */
   runAutoBackupIfDue(now: Date = new Date()): Row {
+    if (this.demo) return { ran: false, reason: 'demo-read-only' };
     if (this.autoBackupRunning) return { ran: false, reason: 'already-running' };
     if (this.mode === 'client') return { ran: false, reason: 'lan-client' };
     if (!this.business()) return { ran: false, reason: 'not-set-up' };
@@ -2394,7 +2594,7 @@ export class ZorvianService {
   /** Start the periodic auto-backup check (settings are re-read each tick,
    *  so enabling/disabling in Settings takes effect without a restart). */
   startAutoBackup(checkIntervalMs = 60_000): void {
-    if (this.autoBackupTimer) return;
+    if (this.demo || this.autoBackupTimer) return;
     const tick = (): void => {
       try { this.runAutoBackupIfDue(); } catch { /* runAutoBackupIfDue never throws; belt and braces */ }
     };
@@ -2573,22 +2773,200 @@ export class ZorvianService {
   }
   private lanStatus(): Row {
     return { mode: this.mode, hostUrl: this.hostUrl,
-      hostPort: this.lanHost?.port ?? null, hosting: !!this.lanHost };
+      hostPort: this.lanHost?.port ?? null, hosting: !!this.lanHost,
+      demo: this.demo, readOnly: this.demo };
+  }
+
+  // ---------- order timeline & export pack (Track C) ----------
+  /** Chronological merged event stream for one order: creation, status
+   *  changes, payments (incl. courier COD settlements), shipments,
+   *  returns/exchanges and audit entries that reference the order. */
+  private orderTimeline(orderId: string): unknown {
+    const order = this.orderRow(orderId);
+    interface Event { at: string; type: string; title: string; detail?: string | null;
+      amountPaisa?: number; status?: string; user?: string | null }
+    const events: Event[] = [];
+    const usernames = new Map(this.all('SELECT id, username FROM users')
+      .map((u) => [String(u.id), String(u.username)]));
+    const userOf = (uid: unknown): string | null =>
+      uid ? usernames.get(String(uid)) ?? null : null;
+    events.push({ at: String(order.created_at), type: 'created',
+      title: `Order ${order.code} created`, amountPaisa: Number(order.total_paisa),
+      user: userOf(order.user_id) });
+    for (const h of this.all(
+      'SELECT * FROM order_status_history WHERE order_id=? ORDER BY created_at, rowid', orderId)) {
+      if (!h.from_status) continue; // creation covered above
+      events.push({ at: String(h.created_at), type: 'status',
+        title: `Status ${h.from_status} → ${h.to_status}`, status: String(h.to_status),
+        detail: h.note, user: userOf(h.user_id) });
+    }
+    for (const pay of this.all(
+      'SELECT * FROM payments WHERE order_id=? ORDER BY created_at, rowid', orderId)) {
+      const settlement = pay.party_type === 'courier';
+      events.push({ at: String(pay.created_at),
+        type: settlement ? 'cod_settlement' : pay.direction === 'in' ? 'payment' : 'refund',
+        title: settlement ? 'Courier COD settlement received'
+          : pay.direction === 'in' ? `Payment received (${pay.method})`
+          : `Refund / payment out (${pay.method})`,
+        detail: pay.note, amountPaisa: Number(pay.amount_paisa),
+        user: userOf(pay.user_id) });
+    }
+    for (const sh of this.all(
+      `SELECT s.*, cu.name AS courier_name FROM shipments s
+       LEFT JOIN couriers cu ON cu.id=s.courier_id WHERE s.order_id=? ORDER BY s.created_at`, orderId)) {
+      events.push({ at: String(sh.created_at), type: 'shipment',
+        title: `Shipment created${sh.courier_name ? ` via ${sh.courier_name}` : ''}`,
+        detail: sh.tracking_id ? `Tracking ${sh.tracking_id}` : null,
+        amountPaisa: Number(sh.cod_amount_paisa) });
+      if (sh.shipped_at) events.push({ at: String(sh.shipped_at), type: 'shipment',
+        title: 'Parcel shipped', detail: sh.tracking_id ? `Tracking ${sh.tracking_id}` : null });
+      if (sh.delivered_at) events.push({ at: String(sh.delivered_at), type: 'shipment',
+        title: 'Parcel delivered', amountPaisa: Number(sh.cod_amount_paisa) });
+      for (const si of this.all(
+        `SELECT si.amount_paisa, st.created_at, st.date FROM settlement_items si
+         JOIN settlements st ON st.id=si.settlement_id WHERE si.shipment_id=?
+         ORDER BY st.created_at`, sh.id)) {
+        events.push({ at: String(si.created_at), type: 'settlement',
+          title: 'Included in courier settlement',
+          amountPaisa: Number(si.amount_paisa) });
+      }
+    }
+    for (const r of this.all(
+      'SELECT * FROM returns WHERE order_id=? ORDER BY created_at, rowid', orderId)) {
+      events.push({ at: String(r.created_at), type: String(r.type),
+        title: `${String(r.type)[0].toUpperCase()}${String(r.type).slice(1)} recorded`,
+        detail: r.reason, amountPaisa: Number(r.refund_paisa) || Number(r.value_paisa),
+        user: userOf(r.user_id) });
+    }
+    for (const a of this.all(
+      `SELECT * FROM audit_log WHERE entity_id=? AND entity='orders'
+       ORDER BY created_at, rowid`, orderId)) {
+      events.push({ at: String(a.created_at), type: 'audit',
+        title: String(a.action), user: userOf(a.user_id) });
+    }
+    events.sort((a, b) => a.at.localeCompare(b.at));
+    return { orderId, orderCode: order.code, status: order.status,
+      totalPaisa: Number(order.total_paisa), paidPaisa: Number(order.paid_paisa),
+      events };
+  }
+
+  /** Full data export pack: one CSV per core entity, returned in-memory for
+   *  the renderer to save (no server-side file write). Read-only, so it is
+   *  demo-allowlisted; permission reports.export. Optional from/to filters
+   *  apply to dated entities (orders/payments/expenses). */
+  private exportPack(p: Params): unknown {
+    const from = optString(p.from)?.slice(0, 10);
+    const to = optString(p.to)?.slice(0, 10);
+    const dated = (col: string): { sql: string; args: string[] } => {
+      const cond: string[] = []; const args: string[] = [];
+      if (from) { cond.push(`${col} >= ?`); args.push(from); }
+      if (to) { cond.push(`${col} <= ?`); args.push(to); }
+      return { sql: cond.length ? `WHERE ${cond.join(' AND ')}` : '', args };
+    };
+    const pack: Record<string, { columns: string[]; rows: Row[] }> = {
+      'products.csv': { columns: ['name', 'sku', 'barcode', 'category', 'supplier',
+          'purchase_price_paisa', 'selling_price_paisa', 'current_stock',
+          'reserved_stock', 'min_stock', 'status'],
+        rows: this.all(`SELECT pr.name, pr.sku, pr.barcode, c.name AS category,
+            s.name AS supplier, pr.purchase_price_paisa, pr.selling_price_paisa,
+            pr.current_stock, pr.reserved_stock, pr.min_stock, pr.status
+          FROM products pr LEFT JOIN categories c ON c.id=pr.category_id
+          LEFT JOIN suppliers s ON s.id=pr.supplier_id
+          WHERE pr.deleted_at IS NULL ORDER BY pr.name`) },
+      'customers.csv': { columns: ['code', 'name', 'phone', 'alt_phone', 'address',
+          'category', 'orders', 'total_value_paisa', 'due_paisa'],
+        rows: this.all(`SELECT c.code, c.name, c.phone, c.alt_phone, c.address, c.category,
+            COUNT(o.id) AS orders, COALESCE(SUM(o.total_paisa),0) AS total_value_paisa,
+            COALESCE(SUM(CASE WHEN o.status NOT IN ('cancelled','returned')
+              THEN ${ORDER_DUE_SQL} ELSE 0 END),0) AS due_paisa
+          FROM customers c LEFT JOIN orders o ON o.customer_id=c.id AND o.deleted_at IS NULL
+          WHERE c.deleted_at IS NULL GROUP BY c.id ORDER BY c.name`) },
+      'suppliers.csv': { columns: ['name', 'phone', 'company', 'address', 'purchases',
+          'total_paisa', 'paid_paisa', 'due_paisa'],
+        rows: this.all(`SELECT s.name, s.phone, s.company, s.address,
+            COUNT(pu.id) AS purchases, COALESCE(SUM(pu.total_paisa),0) AS total_paisa,
+            COALESCE(SUM(pu.paid_paisa),0) AS paid_paisa,
+            COALESCE(SUM(pu.total_paisa-pu.paid_paisa),0) AS due_paisa
+          FROM suppliers s LEFT JOIN purchases pu ON pu.supplier_id=s.id
+          WHERE s.deleted_at IS NULL GROUP BY s.id ORDER BY s.name`) },
+      'orders.csv': { columns: ['code', 'date', 'customer_name', 'phone', 'status',
+          'subtotal_paisa', 'discount_paisa', 'delivery_charge_paisa', 'total_paisa',
+          'advance_paisa', 'paid_paisa', 'due_paisa', 'courier_name', 'tracking_id'],
+        rows: (() => { const d = dated('o.date');
+          return this.all(`SELECT o.code, o.date, c.name AS customer_name, o.phone, o.status,
+              o.subtotal_paisa, o.discount_paisa, o.delivery_charge_paisa, o.total_paisa,
+              o.advance_paisa, o.paid_paisa, ${ORDER_DUE_SQL} AS due_paisa,
+              cu.name AS courier_name, o.tracking_id
+            FROM orders o LEFT JOIN customers c ON c.id=o.customer_id
+            LEFT JOIN couriers cu ON cu.id=o.courier_id
+            ${d.sql ? d.sql + ' AND' : 'WHERE'} o.deleted_at IS NULL
+            ORDER BY o.date, o.created_at`, ...d.args); })() },
+      'payments.csv': { columns: ['date', 'direction', 'party_type', 'order_code',
+          'amount_paisa', 'method', 'note'],
+        rows: (() => { const d = dated('pay.date');
+          return this.all(`SELECT pay.date, pay.direction, pay.party_type,
+              o.code AS order_code, pay.amount_paisa, pay.method, pay.note
+            FROM payments pay LEFT JOIN orders o ON o.id=pay.order_id
+            ${d.sql} ORDER BY pay.date, pay.created_at`, ...d.args); })() },
+      'expenses.csv': { columns: ['date', 'category_name', 'amount_paisa', 'method', 'note'],
+        rows: (() => { const d = dated('e.date');
+          return this.all(`SELECT e.date, c.name AS category_name, e.amount_paisa,
+              e.method, e.note FROM expenses e
+            LEFT JOIN expense_categories c ON c.id=e.category_id
+            ${d.sql ? d.sql + ' AND' : 'WHERE'} e.deleted_at IS NULL
+            ORDER BY e.date, e.created_at`, ...d.args); })() },
+    };
+    const files: Record<string, string> = {};
+    const counts: Record<string, number> = {};
+    for (const [fileName, { columns, rows }] of Object.entries(pack)) {
+      files[fileName] = toCsv(columns, rows);
+      counts[fileName] = rows.length;
+    }
+    return { files, counts, generatedAt: nowIso() };
   }
 
   // ---------- print & import ----------
   private async printRender(p: Params): Promise<unknown> {
     const kind = String(p.kind ?? 'a4-invoice') as PrintKind;
-    if (!['thermal58', 'thermal80', 'a4-slip', 'a4-invoice'].includes(kind)) {
+    if (!['thermal58', 'thermal80', 'a4-slip', 'a4-invoice', 'barcode-labels'].includes(kind)) {
       throw new ApiError(`Invalid print kind: ${kind}`);
+    }
+    const settings = this.settingsGet() as Row;
+    if (kind === 'barcode-labels') {
+      // { items: [{productId, qty}] } or { productIds: [...] } or { productId }
+      const itemsIn: Params[] = Array.isArray(p.items) ? p.items
+        : Array.isArray(p.productIds) ? p.productIds.map((productId: unknown) => ({ productId }))
+        : p.productId ? [{ productId: p.productId, qty: p.qty }] : [];
+      if (!itemsIn.length) throw new ApiError('barcode-labels requires items or productIds');
+      if (itemsIn.length > 200) throw new ApiError('Too many label items (max 200)');
+      let totalLabels = 0;
+      const labels = itemsIn.map((it) => {
+        const prod = this.product(reqString(it.productId ?? it.id, 'productId'));
+        const qty = intField(it.qty ?? it.copies, 'qty', 1, 1);
+        totalLabels += qty;
+        if (totalLabels > 1000) throw new ApiError('Too many labels (max 1000 per sheet)');
+        return { name: String(prod.name), sku: prod.sku, barcode: prod.barcode,
+          pricePaisa: Number(prod.selling_price_paisa), qty };
+      });
+      const html = renderBarcodeLabelsHtml(labels, this.business(), settings);
+      return { html, kind, labelCount: totalLabels };
     }
     const order = this.orderRow(reqString(p.orderId ?? p.id, 'orderId'));
     const customer = order.customer_id
       ? this.one('SELECT * FROM customers WHERE id=?', order.customer_id) ?? null : null;
     const courier = order.courier_id
       ? this.one('SELECT * FROM couriers WHERE id=?', order.courier_id) ?? null : null;
-    const settings = this.settingsGet() as Row;
-    const html = await renderPrintHtml(kind, order, this.orderItems(String(order.id)),
+    // COD to collect excludes delivered COD already held by the courier:
+    // present paid as total - collectable so labels/invoices never ask the
+    // customer to pay twice after delivery/settlement.
+    const courierHeld = Number((this.one(
+      `SELECT COALESCE(SUM(MAX(cod_amount_paisa-settled_amount_paisa,0)),0) AS held
+       FROM shipments WHERE order_id=? AND status='delivered'`, order.id) as Row).held);
+    const collectable = Math.max(0,
+      Number(order.total_paisa) - Number(order.paid_paisa) - courierHeld);
+    const printOrder = { ...order,
+      paid_paisa: Math.max(Number(order.paid_paisa), Number(order.total_paisa) - collectable) };
+    const html = await renderPrintHtml(kind, printOrder, this.orderItems(String(order.id)),
       this.business(), settings, customer, courier);
     return { html, kind, orderCode: order.code };
   }

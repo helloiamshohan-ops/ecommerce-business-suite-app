@@ -10,6 +10,12 @@ export interface SystemStatus {
   version?: string;
   needsSetup?: boolean;
   setupComplete?: boolean;
+  /** Track A: demo build / seeded sample data. Renderer goes straight to app. */
+  demo?: boolean;
+  /** Track A: all mutating calls are rejected (DEMO_READ_ONLY in demo). */
+  readOnly?: boolean;
+  /** Track D: business logo as data URL, if uploaded. */
+  logoDataUrl?: string | null;
 }
 
 export interface Me {

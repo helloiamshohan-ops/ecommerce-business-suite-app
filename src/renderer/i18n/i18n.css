@@ -1,0 +1,58 @@
+/*
+ * Bengali typography (Track E1). Imported by i18n/index.tsx, so no
+ * styles.css edit is needed — the conversion pass only has to mount
+ * <LanguageProvider> (which imports this file).
+ *
+ * Offline system fonts only: "Nirmala UI" ships with Windows 10/11 and
+ * covers Bengali; "Hind Siliguri" is used if the user installed it;
+ * "Segoe UI" keeps Latin text in the app's normal face. Bengali needs a
+ * taller line-height than Latin or conjuncts/matras clip.
+ */
+body {
+  font-family: "Segoe UI Variable Text", "Segoe UI", "Nirmala UI",
+    "Hind Siliguri", "Noto Sans Bengali", system-ui, -apple-system, Roboto, "Helvetica Neue",
+    Arial, sans-serif;
+}
+body.lang-bn {
+  font-family: "Nirmala UI", "Hind Siliguri", "Noto Sans Bengali", "Segoe UI Variable Text",
+    "Segoe UI", system-ui, sans-serif;
+  line-height: 1.65;
+}
+body.lang-bn input,
+body.lang-bn textarea,
+body.lang-bn select,
+body.lang-bn button {
+  font-family: inherit;
+  line-height: 1.5;
+}
+/* Bengali user content (names/addresses) inside an English UI still gets
+   the Bengali-capable stack + breathing room. */
+:lang(bn) {
+  font-family: "Nirmala UI", "Hind Siliguri", "Noto Sans Bengali", "Segoe UI", sans-serif;
+  line-height: 1.6;
+}
+/* Letter-spacing breaks Bengali conjunct shaping; uppercase is meaningless
+   in Bengali. Neutralise both in BN mode (codes/mono keep their spacing). */
+body.lang-bn *:not(code):not(.mono) {
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+/* Language switcher (topbar / auth / settings) */
+.lang-switcher {
+  display: inline-flex; flex: none; align-items: center; gap: 2px;
+  padding: 3px; border: 1px solid var(--border, #d8dee9);
+  border-radius: 999px; background: var(--surface, #fff);
+}
+.lang-switcher button {
+  border: 0; background: transparent; cursor: pointer;
+  padding: 4px 10px; border-radius: 999px; font: inherit;
+  font-size: 12.5px; font-weight: 600; color: var(--muted, #5b6b82);
+  line-height: 1.45; white-space: nowrap;
+}
+.lang-switcher button[aria-pressed="true"] {
+  background: var(--accent, #065f46); color: #fff;
+}
+.lang-switcher button:focus-visible { outline: 2px solid var(--gold-500, #c9a227); outline-offset: 1px; }
+.auth-lang { display: flex; justify-content: flex-end; margin-bottom: 14px; }
+@media (max-width: 1180px) { .topbar .lang-switcher button { padding: 4px 7px; } }

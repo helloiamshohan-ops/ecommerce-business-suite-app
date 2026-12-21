@@ -1,4 +1,7 @@
 import type { Row } from './types';
+import { normalizeDigits } from './i18n/translate';
+
+export { normalizeDigits };
 
 /** First defined value among candidate keys (tolerates camelCase / snake_case rows). */
 export function v(row: Row | null | undefined, ...keys: string[]): any {
@@ -12,8 +15,16 @@ export const nameOf = (r: Row | null | undefined, fallback = '—') =>
 
 /** paisa (integer) -> taka number */
 export const toTaka = (paisa: any): number => (Number(paisa) || 0) / 100;
-/** taka input (string|number) -> integer paisa */
-export const toPaisa = (taka: any): number => Math.round((parseFloat(String(taka ?? '0').replace(/,/g, '')) || 0) * 100);
+/** taka input (string|number) -> integer paisa. Bengali digits (০-৯) accepted. */
+export const toPaisa = (taka: any): number =>
+  Math.round((parseFloat(normalizeDigits(String(taka ?? '0')).replace(/,/g, '')) || 0) * 100);
+
+/** Integer quantity from user input; Bengali digits accepted, NaN -> 0. */
+export const parseQty = (v: any): number => parseInt(normalizeDigits(String(v ?? '')), 10) || 0;
+/** Decimal number from user input; Bengali digits accepted, NaN -> 0. */
+export const parseNum = (v: any): number => parseFloat(normalizeDigits(String(v ?? '')).replace(/,/g, '')) || 0;
+/** Phone input -> Western digits for storage/search (display unchanged until saved). */
+export const normalizePhone = (v: any): string => normalizeDigits(String(v ?? ''));
 
 export function fmtMoney(paisa: any): string {
   const t = toTaka(paisa);
@@ -41,7 +52,9 @@ export const titleCase = (s: any) =>
   String(s ?? '').replace(/[_-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 
 export function downloadText(filename: string, text: string, mime = 'text/csv;charset=utf-8') {
-  const blob = new Blob(['\ufeff' + text], { type: mime });
+  // Conditional BOM: core CSV exports already carry one — never double it.
+  const body = text.startsWith('\ufeff') ? text : '\ufeff' + text;
+  const blob = new Blob([body], { type: mime });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url; a.download = filename; a.click();
@@ -49,8 +62,15 @@ export function downloadText(filename: string, text: string, mime = 'text/csv;ch
 }
 
 export function rowsToCsv(columns: string[], rows: Row[]): string {
-  const esc = (x: any) => `"${String(x ?? '').replace(/"/g, '""')}"`;
-  return [columns.map(esc).join(','), ...rows.map((r) => columns.map((c) => esc(r[c])).join(','))].join('\n');
+  // Mirrors core toCsv (src/main/helpers.ts): CSV formula-injection escaping
+  // for string cells starting with = + - @ (after optional whitespace) or
+  // tab/CR; genuine numbers untouched. BOM is added by downloadText.
+  const esc = (x: any): string => {
+    let s = x === null || x === undefined ? '' : String(x);
+    if (typeof x === 'string' && (/^[\t\r]/.test(s) || /^\s*[=+\-@]/.test(s))) s = "'" + s;
+    return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  };
+  return [columns.map(esc).join(','), ...rows.map((r) => columns.map((c) => esc(r[c])).join(','))].join('\r\n') + '\r\n';
 }
 
 /** Normalise list responses: array | {rows} | {items} | {data} */

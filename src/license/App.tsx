@@ -29,6 +29,7 @@ import {
   Upload,
   XCircle,
 } from 'lucide-react';
+import { getStoredLang, translateLicense, useLicenseI18n } from './i18n';
 
 interface KeyStatus {
   hasKey: boolean;
@@ -75,7 +76,7 @@ declare global {
 
 async function invoke<T>(method: string, params?: Record<string, unknown>): Promise<T> {
   if (!window.licenseApi) {
-    throw new Error('License bridge unavailable — open this page inside the License Generator app.');
+    throw new Error(translateLicense(getStoredLang(), 'bridgeUnavailable'));
   }
   const res = await window.licenseApi.invoke(method, params);
   if (!res.ok) throw new Error(res.error);
@@ -172,6 +173,7 @@ function PasswordField({
   autoFocus?: boolean;
 }) {
   const [visible, setVisible] = useState(false);
+  const { t } = useLicenseI18n();
   return (
     <div className="field">
       <span className="field-label">{label}</span>
@@ -192,8 +194,8 @@ function PasswordField({
           type="button"
           className="password-toggle"
           onClick={() => setVisible((v) => !v)}
-          aria-label={visible ? 'Hide passphrase' : 'Show passphrase'}
-          title={visible ? 'Hide passphrase' : 'Show passphrase'}
+          aria-label={visible ? t('common.hidePassphrase') : t('common.showPassphrase')}
+          title={visible ? t('common.hidePassphrase') : t('common.showPassphrase')}
           tabIndex={-1}
         >
           {visible ? <EyeOff size={17} /> : <Eye size={17} />}
@@ -204,16 +206,16 @@ function PasswordField({
   );
 }
 
-function passphraseStrength(p: string): { score: number; label: string } {
-  if (!p) return { score: 0, label: 'Enter a passphrase' };
+function passphraseStrength(p: string): { score: number; labelKey: Parameters<ReturnType<typeof useLicenseI18n>['t']>[0] } {
+  if (!p) return { score: 0, labelKey: 'strength.enter' };
   let score = 0;
   if (p.length >= 8) score += 1;
   if (p.length >= 12) score += 1;
   if (/[a-z]/.test(p) && /[A-Z]/.test(p)) score += 1;
   if (/\d/.test(p)) score += 1;
   if (/[^A-Za-z0-9]/.test(p)) score += 1;
-  const labels = ['Too weak', 'Weak', 'Fair', 'Good', 'Strong', 'Excellent'];
-  return { score, label: labels[score] };
+  const labels = ['strength.tooWeak', 'strength.weak', 'strength.fair', 'strength.good', 'strength.strong', 'strength.excellent'] as const;
+  return { score, labelKey: labels[score] };
 }
 
 function MetaGrid({ items }: { items: Array<{ label: string; value: string; mono?: boolean }> }) {
@@ -230,6 +232,7 @@ function MetaGrid({ items }: { items: Array<{ label: string; value: string; mono
 }
 
 export default function App() {
+  const { lang, setLang, t } = useLicenseI18n();
   const [tab, setTab] = useState<Tab>('generate');
   const [status, setStatus] = useState<KeyStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -298,7 +301,7 @@ export default function App() {
       setCopied(label);
       window.setTimeout(() => setCopied(null), 2000);
     } catch {
-      setError('Copy failed — select the text and copy it manually.');
+      setError(t('copyFailed'));
     }
   }
 
@@ -320,16 +323,16 @@ export default function App() {
   );
 
   const navItems: Array<{ id: Tab; label: string; sub: string; icon: React.ReactNode; badge?: number }> = [
-    { id: 'generate', label: 'Generate License', sub: 'Issue a device license', icon: <Sparkles size={18} /> },
-    { id: 'validate', label: 'Validate License', sub: 'Check a key & device', icon: <BadgeCheck size={18} /> },
+    { id: 'generate', label: t('nav.generate'), sub: t('nav.generateSub'), icon: <Sparkles size={18} /> },
+    { id: 'validate', label: t('nav.validate'), sub: t('nav.validateSub'), icon: <BadgeCheck size={18} /> },
     {
       id: 'history',
-      label: 'History',
-      sub: 'Licenses issued here',
+      label: t('nav.history'),
+      sub: t('nav.historySub'),
       icon: <History size={18} />,
       badge: history.length > 0 ? history.length : undefined,
     },
-    { id: 'keys', label: 'Signing Key', sub: 'Create, unlock & back up', icon: <KeyRound size={18} /> },
+    { id: 'keys', label: t('nav.keys'), sub: t('nav.keysSub'), icon: <KeyRound size={18} /> },
   ];
 
   return (
@@ -339,15 +342,20 @@ export default function App() {
           <Logo />
           <div>
             <div className="brand-name">Zorvian</div>
-            <div className="brand-sub">License Generator</div>
+            <div className="brand-sub">{t('app.title')}</div>
           </div>
         </div>
 
         <div className="vendor-chip">
-          <ShieldAlert size={13} /> Vendor use only
+          <ShieldAlert size={13} /> {t('app.vendorOnly')}
         </div>
 
-        <nav aria-label="License Generator">
+        <div className="lang-switch" role="group" aria-label={t('app.language')}>
+          <button type="button" className={lang === 'en' ? 'active' : ''} aria-pressed={lang === 'en'} onClick={() => setLang('en')}>English</button>
+          <button type="button" className={lang === 'bn' ? 'active' : ''} aria-pressed={lang === 'bn'} onClick={() => setLang('bn')}>বাংলা</button>
+        </div>
+
+        <nav aria-label={t('app.title')}>
           {navItems.map((item) => (
             <button
               key={item.id}
@@ -366,33 +374,33 @@ export default function App() {
         </nav>
 
         <div className="sidebar-panel">
-          <div className="sidebar-panel-title">At a glance</div>
+          <div className="sidebar-panel-title">{t('side.atGlance')}</div>
           <div className="glance-row">
-            <span>Licenses issued</span>
+            <span>{t('side.licensesIssued')}</span>
             <strong>{history.length}</strong>
           </div>
           <div className="glance-row">
-            <span>Businesses</span>
+            <span>{t('side.businesses')}</span>
             <strong>{new Set(history.map((h) => h.businessId)).size}</strong>
           </div>
           <div className="glance-row">
-            <span>Signing key</span>
-            <strong>{status === null ? '…' : !status.hasKey ? 'Not created' : unlocked ? 'Unlocked' : 'Locked'}</strong>
+            <span>{t('side.signingKey')}</span>
+            <strong>{status === null ? '…' : !status.hasKey ? t('side.notCreated') : unlocked ? t('side.unlocked') : t('side.locked')}</strong>
           </div>
           <div className="sidebar-steps">
-            <div className="sidebar-panel-title">Issuing flow</div>
+            <div className="sidebar-panel-title">{t('side.issuingFlow')}</div>
             <ol>
-              <li>Get the customer&apos;s Device ID</li>
-              <li>Pick or create their Business ID</li>
-              <li>Generate, copy, send the key</li>
+              <li>{t('side.flow1')}</li>
+              <li>{t('side.flow2')}</li>
+              <li>{t('side.flow3')}</li>
             </ol>
           </div>
           <div className="sidebar-steps">
-            <div className="sidebar-panel-title">Security reminders</div>
+            <div className="sidebar-panel-title">{t('side.securityReminders')}</div>
             <ol className="sidebar-reminders">
-              <li>Keep an encrypted key backup offline</li>
-              <li>Lock the key when you finish issuing</li>
-              <li>Never send the private key to anyone</li>
+              <li>{t('side.remind1')}</li>
+              <li>{t('side.remind2')}</li>
+              <li>{t('side.remind3')}</li>
             </ol>
           </div>
         </div>
@@ -404,25 +412,25 @@ export default function App() {
               <div className="key-state">
                 {unlocked ? <Unlock size={14} /> : <Lock size={14} />}
                 {status === null
-                  ? 'Checking key…'
+                  ? t('side.checkingKey')
                   : !status.hasKey
-                    ? 'No signing key yet'
+                    ? t('side.noKeyYet')
                     : unlocked
-                      ? 'Signing key unlocked'
-                      : 'Signing key locked'}
+                      ? t('side.keyUnlocked')
+                      : t('side.keyLocked')}
               </div>
               <div className="key-state-sub">
                 {status === null
-                  ? 'Reading local key store'
+                  ? t('side.readingStore')
                   : !status.hasKey
-                    ? 'Create one to start issuing'
+                    ? t('side.createToStart')
                     : unlocked
-                      ? 'Ready to sign licenses'
-                      : 'Unlock to sign licenses'}
+                      ? t('side.readyToSign')
+                      : t('side.unlockToSign')}
               </div>
             </div>
           </div>
-          <p>Never distribute this application or your signing key to customers.</p>
+          <p>{t('side.neverDistribute')}</p>
           <p className="foot-dim">Shohan Khan · helloiamshohan@gmail.com</p>
         </div>
       </aside>
@@ -445,37 +453,34 @@ export default function App() {
           {tab === 'generate' && (
             <>
               <header className="page-head">
-                <p className="eyebrow">Issue license</p>
-                <h1>Generate a device license</h1>
-                <p>
-                  Paste the Device ID from the customer&apos;s Zorvian app. Each PC needs its own
-                  license; PCs of the same business must share the same Business ID.
-                </p>
+                <p className="eyebrow">{t('gen.eyebrow')}</p>
+                <h1>{t('gen.title')}</h1>
+                <p>{t('gen.intro')}</p>
               </header>
 
               {!unlocked && (
                 <div className="alert warn">
                   <AlertTriangle size={18} />
                   <span>
-                    The signing key is locked. Go to <strong>Signing Key</strong> to{' '}
-                    {status?.hasKey ? 'unlock it' : 'create it'} before generating licenses.
+                    {t('gen.lockedWarnBefore')} <strong>{t('nav.keys')}</strong>{' '}
+                    {status?.hasKey ? t('gen.lockedWarnUnlock') : t('gen.lockedWarnCreate')}
                     <button className="alert-link" onClick={() => setTab('keys')}>
-                      Open Signing Key
+                      {t('common.openSigningKey')}
                     </button>
                   </span>
                 </div>
               )}
 
-              <ol className="stepper" aria-label="Progress">
+              <ol className="stepper" aria-label={t('gen.progress')}>
                 <li className={deviceLooksValid ? 'done' : 'current'}>
-                  <span>{deviceLooksValid ? <Check size={13} strokeWidth={3} /> : '1'}</span> Device
+                  <span>{deviceLooksValid ? <Check size={13} strokeWidth={3} /> : '1'}</span> {t('gen.stepDevice')}
                 </li>
                 <li className={businessReady && expiryReady ? 'done' : deviceLooksValid ? 'current' : ''}>
                   <span>{businessReady && expiryReady ? <Check size={13} strokeWidth={3} /> : '2'}</span>{' '}
-                  Business &amp; plan
+                  {t('gen.stepBusinessPlan')}
                 </li>
                 <li className={generated ? 'done' : canGenerate ? 'current' : ''}>
-                  <span>{generated ? <Check size={13} strokeWidth={3} /> : '3'}</span> Issue &amp; copy
+                  <span>{generated ? <Check size={13} strokeWidth={3} /> : '3'}</span> {t('gen.stepIssueCopy')}
                 </li>
               </ol>
 
@@ -486,12 +491,12 @@ export default function App() {
                   step={1}
                   done={deviceLooksValid}
                   icon={<Monitor size={17} />}
-                  title="Customer device"
-                  hint="The ZDEV1 token shown on the customer's activation screen. The license will only work on that PC."
+                  title={t('gen.step1Title')}
+                  hint={t('gen.step1Hint')}
                 />
                 <div className="field">
                   <span className="field-label">
-                    Device ID <span className="required">Required</span>
+                    {t('gen.deviceId')} <span className="required">{t('common.required')}</span>
                   </span>
                   <textarea
                     className="mono-input"
@@ -503,18 +508,14 @@ export default function App() {
                     aria-invalid={deviceTrimmed !== '' && !deviceLooksValid}
                   />
                   {deviceTrimmed === '' ? (
-                    <span className="field-help">
-                      Ask the customer to open Zorvian and copy the Device ID from the activation
-                      screen.
-                    </span>
+                    <span className="field-help">{t('gen.deviceHelpEmpty')}</span>
                   ) : deviceLooksValid ? (
                     <span className="field-help ok">
-                      <Check size={13} /> Looks like a valid Device ID token.
+                      <Check size={13} /> {t('gen.deviceHelpOk')}
                     </span>
                   ) : (
                     <span className="field-help bad">
-                      <AlertTriangle size={13} /> This doesn&apos;t look like a Device ID — it
-                      should start with <code>ZDEV1.</code> Check you pasted the whole token.
+                      <AlertTriangle size={13} /> {t('gen.deviceHelpBad')}
                     </span>
                   )}
                 </div>
@@ -525,13 +526,13 @@ export default function App() {
                   step={2}
                   done={businessReady && expiryReady}
                   icon={<Building2 size={17} />}
-                  title="Business & plan"
-                  hint="Who this license belongs to, and how long it lasts. The Business ID ties all of a business's PCs together."
+                  title={t('gen.step2Title')}
+                  hint={t('gen.step2Hint')}
                 />
 
                 {history.length > 0 && (
                   <div className="field">
-                    <span className="field-label">Existing business</span>
+                    <span className="field-label">{t('gen.existingBusiness')}</span>
                     <select
                       value=""
                       onChange={(e) => {
@@ -543,53 +544,50 @@ export default function App() {
                         }
                       }}
                     >
-                      <option value="">Select to reuse a business from history…</option>
+                      <option value="">{t('gen.reuseBusiness')}</option>
                       {[...new Map(history.map((h) => [h.businessId, h])).values()].map((h) => (
                         <option key={h.businessId} value={h.businessId}>
                           {h.businessName} — {h.ownerName}
                         </option>
                       ))}
                     </select>
-                    <span className="field-help">
-                      Licensing another PC for a known customer? Pick them here so the Business ID
-                      matches their other PCs.
-                    </span>
+                    <span className="field-help">{t('gen.reuseHelp')}</span>
                   </div>
                 )}
 
                 <div className="grid2">
                   <label className="field">
                     <span className="field-label">
-                      Business name <span className="required">Required</span>
+                      {t('gen.businessName')} <span className="required">{t('common.required')}</span>
                     </span>
                     <input
                       value={businessName}
                       onChange={(e) => setBusinessName(e.target.value)}
-                      placeholder="e.g. Dhaka Fashion House"
+                      placeholder={t('gen.businessNamePh')}
                     />
                   </label>
                   <label className="field">
                     <span className="field-label">
-                      Owner name <span className="required">Required</span>
+                      {t('gen.ownerName')} <span className="required">{t('common.required')}</span>
                     </span>
                     <input
                       value={ownerName}
                       onChange={(e) => setOwnerName(e.target.value)}
-                      placeholder="e.g. Rahim Uddin"
+                      placeholder={t('gen.ownerNamePh')}
                     />
                   </label>
                 </div>
 
                 <div className="field">
                   <span className="field-label">
-                    Business ID <span className="required">Required</span>
+                    {t('common.businessId')} <span className="required">{t('common.required')}</span>
                   </span>
                   <div className="inline">
                     <input
                       className="mono-input"
                       value={businessId}
                       onChange={(e) => setBusinessId(e.target.value)}
-                      placeholder="biz_… — generate once, reuse for this business's other PCs"
+                      placeholder={t('gen.businessIdPh')}
                       spellCheck={false}
                     />
                     <button
@@ -602,18 +600,15 @@ export default function App() {
                         })
                       }
                     >
-                      <RefreshCw size={15} /> New ID
+                      <RefreshCw size={15} /> {t('gen.newId')}
                     </button>
                   </div>
-                  <span className="field-help">
-                    New customer? Click <strong>New ID</strong>. Existing customer? Reuse their
-                    original Business ID — a different ID would split their PCs into two businesses.
-                  </span>
+                  <span className="field-help">{t('gen.businessIdHelp')}</span>
                 </div>
 
                 <div className="field">
-                  <span className="field-label">License type</span>
-                  <div className="segmented" role="radiogroup" aria-label="License type">
+                  <span className="field-label">{t('gen.licenseType')}</span>
+                  <div className="segmented" role="radiogroup" aria-label={t('gen.licenseType')}>
                     <button
                       type="button"
                       role="radio"
@@ -623,8 +618,8 @@ export default function App() {
                     >
                       <InfinityIcon size={17} />
                       <span>
-                        <strong>Lifetime</strong>
-                        <small>Never expires</small>
+                        <strong>{t('type.lifetime')}</strong>
+                        <small>{t('gen.lifetimeSub')}</small>
                       </span>
                     </button>
                     <button
@@ -636,8 +631,8 @@ export default function App() {
                     >
                       <CalendarDays size={17} />
                       <span>
-                        <strong>Term</strong>
-                        <small>Expires on a date</small>
+                        <strong>{t('type.term')}</strong>
+                        <small>{t('gen.termSub')}</small>
                       </span>
                     </button>
                   </div>
@@ -646,7 +641,7 @@ export default function App() {
                 {type === 'term' && (
                   <label className="field field-narrow">
                     <span className="field-label">
-                      Expiry date <span className="required">Required</span>
+                      {t('gen.expiryDate')} <span className="required">{t('common.required')}</span>
                     </span>
                     <input
                       type="date"
@@ -656,11 +651,10 @@ export default function App() {
                     />
                     {expiresAt !== '' && !expiryReady ? (
                       <span className="field-help bad">
-                        <AlertTriangle size={13} /> Pick a future date — this license would already
-                        be expired.
+                        <AlertTriangle size={13} /> {t('gen.expiryBad')}
                       </span>
                     ) : (
-                      <span className="field-help">The app stops accepting this license after this date.</span>
+                      <span className="field-help">{t('gen.expiryHelp')}</span>
                     )}
                   </label>
                 )}
@@ -671,8 +665,8 @@ export default function App() {
                   step={3}
                   done={generated !== null}
                   icon={<FileKey2 size={17} />}
-                  title="Issue the license"
-                  hint="Signs the license with your private key and saves it to History. Send the resulting key (or .zorvlicense file) to the customer."
+                  title={t('gen.step3Title')}
+                  hint={t('gen.step3Hint')}
                 />
                 <button
                   className="btn primary btn-large"
@@ -685,20 +679,20 @@ export default function App() {
                       );
                       setGenerated(r);
                       await refresh();
-                    }, 'License generated and saved to history.')
+                    }, t('gen.generatedNotice'))
                   }
                 >
-                  <FileKey2 size={17} /> {busy ? 'Signing…' : 'Generate signed license'}
+                  <FileKey2 size={17} /> {busy ? t('gen.signing') : t('gen.generateSigned')}
                 </button>
                 {!canGenerate && !busy && (
                   <p className="field-help">
                     {!unlocked
-                      ? 'Unlock the signing key first (Signing Key tab).'
+                      ? t('gen.blockedUnlock')
                       : !deviceLooksValid
-                        ? 'Paste a valid Device ID in step 1 to continue.'
+                        ? t('gen.blockedDevice')
                         : !businessReady
-                          ? 'Fill in business name, owner name and Business ID in step 2.'
-                          : 'Choose a future expiry date for this term license.'}
+                          ? t('gen.blockedBusiness')
+                          : t('gen.blockedExpiry')}
                   </p>
                 )}
               </section>
@@ -710,23 +704,23 @@ export default function App() {
                       <ShieldCheck size={20} />
                     </span>
                     <div>
-                      <h2>License issued for {generated.payload.businessName}</h2>
-                      <p>Copy the key or export the file and send it to the customer.</p>
+                      <h2>{t('gen.issuedFor', { name: generated.payload.businessName })}</h2>
+                      <p>{t('gen.issuedHelp')}</p>
                     </div>
                     <span className="pill pill-ok">
-                      {generated.payload.type === 'lifetime' ? 'Lifetime' : 'Term'}
+                      {t(generated.payload.type === 'lifetime' ? 'type.lifetime' : 'type.term')}
                     </span>
                   </div>
                   <MetaGrid
                     items={[
-                      { label: 'License ID', value: generated.payload.licenseId, mono: true },
-                      { label: 'Business ID', value: generated.payload.businessId, mono: true },
+                      { label: t('common.licenseId'), value: generated.payload.licenseId, mono: true },
+                      { label: t('common.businessId'), value: generated.payload.businessId, mono: true },
                       {
-                        label: 'Type',
-                        value: `${generated.payload.type}${generated.payload.expiresAt ? ` — expires ${generated.payload.expiresAt.slice(0, 10)}` : ''}`,
+                        label: t('common.type'),
+                        value: `${t(generated.payload.type === 'lifetime' ? 'type.lifetime' : 'type.term')}${generated.payload.expiresAt ? ` — ${t('type.expires', { date: generated.payload.expiresAt.slice(0, 10) })}` : ''}`,
                       },
                       {
-                        label: 'Device',
+                        label: t('common.device'),
                         value: `${generated.payload.deviceFingerprint.slice(0, 16)}…`,
                         mono: true,
                       },
@@ -734,13 +728,13 @@ export default function App() {
                   />
                   <div className="key-block">
                     <div className="key-block-head">
-                      <span>License key</span>
+                      <span>{t('gen.licenseKey')}</span>
                       <button
                         className="btn btn-small"
                         onClick={() => copyText(generated.licenseKey, 'license')}
                       >
                         {copied === 'license' ? <Check size={14} /> : <Copy size={14} />}
-                        {copied === 'license' ? 'Copied' : 'Copy'}
+                        {copied === 'license' ? t('common.copied') : t('common.copy')}
                       </button>
                     </div>
                     <textarea rows={5} readOnly value={generated.licenseKey} spellCheck={false} />
@@ -751,7 +745,7 @@ export default function App() {
                       onClick={() => copyText(generated.licenseKey, 'license')}
                     >
                       {copied === 'license' ? <Check size={15} /> : <Copy size={15} />}
-                      {copied === 'license' ? 'Copied to clipboard' : 'Copy license key'}
+                      {copied === 'license' ? t('common.copiedClipboard') : t('gen.copyKey')}
                     </button>
                     <button
                       className="btn"
@@ -762,11 +756,11 @@ export default function App() {
                             'license.export',
                             { licenseKey: generated.licenseKey },
                           );
-                          if (!r.cancelled) setNotice(`License exported to ${r.path}`);
+                          if (!r.cancelled) setNotice(t('gen.exportedTo', { path: r.path ?? '' }));
                         })
                       }
                     >
-                      <Download size={15} /> Export .zorvlicense file
+                      <Download size={15} /> {t('gen.exportFile')}
                     </button>
                   </div>
                 </section>
@@ -777,56 +771,53 @@ export default function App() {
                   <section className="card rail-card summary-card">
                     <div className="rail-head">
                       <FileKey2 size={16} />
-                      <h2>License summary</h2>
+                      <h2>{t('gen.summary')}</h2>
                       <span className={canGenerate ? 'pill pill-ok' : 'pill'}>
-                        {generated ? 'Issued' : canGenerate ? 'Ready to issue' : 'Incomplete'}
+                        {generated ? t('gen.issued') : canGenerate ? t('gen.readyToIssue') : t('gen.incomplete')}
                       </span>
                     </div>
                     <dl className="summary-list">
                       <div>
-                        <dt>Device</dt>
+                        <dt>{t('common.device')}</dt>
                         <dd className="mono">
-                          {deviceTrimmed ? `${deviceTrimmed.slice(0, 22)}…` : 'Not pasted yet'}
+                          {deviceTrimmed ? `${deviceTrimmed.slice(0, 22)}…` : t('gen.notPastedYet')}
                         </dd>
                       </div>
                       <div>
-                        <dt>Business</dt>
+                        <dt>{t('common.business')}</dt>
                         <dd>{businessName.trim() || '—'}</dd>
                       </div>
                       <div>
-                        <dt>Owner</dt>
+                        <dt>{t('common.owner')}</dt>
                         <dd>{ownerName.trim() || '—'}</dd>
                       </div>
                       <div>
-                        <dt>Business ID</dt>
+                        <dt>{t('common.businessId')}</dt>
                         <dd className="mono">{businessId.trim() || '—'}</dd>
                       </div>
                       <div>
-                        <dt>Plan</dt>
+                        <dt>{t('gen.plan')}</dt>
                         <dd>
                           {type === 'lifetime'
-                            ? 'Lifetime — never expires'
+                            ? t('gen.planLifetime')
                             : expiresAt
-                              ? `Term — expires ${expiresAt}`
-                              : 'Term — pick an expiry date'}
+                              ? t('gen.planTermExpires', { date: expiresAt })
+                              : t('gen.planTermPick')}
                         </dd>
                       </div>
                     </dl>
                     <ul className="readiness">
                       <li className={unlocked ? 'done' : ''}>
-                        {unlocked ? <Check size={14} /> : <Lock size={14} />} Signing key unlocked
+                        {unlocked ? <Check size={14} /> : <Lock size={14} />} {t('gen.readyKey')}
                       </li>
                       <li className={deviceLooksValid ? 'done' : ''}>
-                        {deviceLooksValid ? <Check size={14} /> : <Monitor size={14} />} Valid Device
-                        ID pasted
+                        {deviceLooksValid ? <Check size={14} /> : <Monitor size={14} />} {t('gen.readyDevice')}
                       </li>
                       <li className={businessReady ? 'done' : ''}>
-                        {businessReady ? <Check size={14} /> : <Building2 size={14} />} Business
-                        details complete
+                        {businessReady ? <Check size={14} /> : <Building2 size={14} />} {t('gen.readyBusiness')}
                       </li>
                       <li className={expiryReady ? 'done' : ''}>
-                        {expiryReady ? <Check size={14} /> : <CalendarDays size={14} />} Plan &amp;
-                        expiry set
+                        {expiryReady ? <Check size={14} /> : <CalendarDays size={14} />} {t('gen.readyPlan')}
                       </li>
                     </ul>
                   </section>
@@ -834,18 +825,15 @@ export default function App() {
                   <section className="card rail-card">
                     <div className="rail-head">
                       <History size={16} />
-                      <h2>Recent licenses</h2>
+                      <h2>{t('gen.recent')}</h2>
                       {history.length > 0 && (
                         <button className="rail-link" onClick={() => setTab('history')}>
-                          View all
+                          {t('gen.viewAll')}
                         </button>
                       )}
                     </div>
                     {history.length === 0 ? (
-                      <p className="dim">
-                        Nothing issued yet. Your recent licenses will appear here for quick
-                        re-copying.
-                      </p>
+                      <p className="dim">{t('gen.recentEmpty')}</p>
                     ) : (
                       <ul className="recent-list">
                         {history.slice(0, 5).map((h) => (
@@ -853,13 +841,13 @@ export default function App() {
                             <div className="recent-text">
                               <strong>{h.businessName}</strong>
                               <span>
-                                {h.type} · {h.issuedAt.slice(0, 10)}
+                                {t(h.type === 'lifetime' ? 'type.lifetime' : 'type.term')} · {h.issuedAt.slice(0, 10)}
                               </span>
                             </div>
                             <button
                               className="icon-btn"
-                              title="Copy license key"
-                              aria-label={`Copy license key for ${h.businessName}`}
+                              title={t('gen.copyKey')}
+                              aria-label={t('gen.copyKeyFor', { name: h.businessName })}
                               onClick={() => copyText(h.licenseKey, h.licenseId)}
                             >
                               {copied === h.licenseId ? <Check size={15} /> : <Copy size={15} />}
@@ -873,13 +861,13 @@ export default function App() {
                   <section className="card rail-card help-card">
                     <div className="rail-head">
                       <Info size={16} />
-                      <h2>Good to know</h2>
+                      <h2>{t('gen.goodToKnow')}</h2>
                     </div>
                     <ul className="help-list">
-                      <li>One license per PC — a second PC needs its own key, even for the same business.</li>
-                      <li>Reuse the same Business ID for every PC of one business.</li>
-                      <li>The key works fully offline; the customer pastes it on the activation screen.</li>
-                      <li>Send the .zorvlicense file if the customer struggles to copy the long key.</li>
+                      <li>{t('gen.know1')}</li>
+                      <li>{t('gen.know2')}</li>
+                      <li>{t('gen.know3')}</li>
+                      <li>{t('gen.know4')}</li>
                     </ul>
                   </section>
                 </aside>
@@ -890,22 +878,16 @@ export default function App() {
           {tab === 'validate' && (
             <>
               <header className="page-head">
-                <p className="eyebrow">Verify</p>
-                <h1>Validate a license</h1>
-                <p>
-                  Checks the Ed25519 signature
-                  {status?.publicKeyPem
-                    ? ' against your signing key'
-                    : ' (no key yet — against the embedded development key)'}
-                  , expiry, and optionally the device binding.
-                </p>
+                <p className="eyebrow">{t('val.eyebrow')}</p>
+                <h1>{t('val.title')}</h1>
+                <p>{status?.publicKeyPem ? t('val.introOwn') : t('val.introDev')}</p>
               </header>
               <div className="layout-2col">
                 <div className="layout-main">
               <section className="card">
                 <div className="field">
                   <span className="field-label">
-                    License key <span className="required">Required</span>
+                    {t('gen.licenseKey')} <span className="required">{t('common.required')}</span>
                   </span>
                   <textarea
                     className="mono-input"
@@ -918,14 +900,13 @@ export default function App() {
                   />
                   {validateKey.trim() !== '' && !validateKey.trim().startsWith('ZORV1.') && (
                     <span className="field-help bad">
-                      <AlertTriangle size={13} /> License keys start with <code>ZORV1.</code> —
-                      check the full key was pasted.
+                      <AlertTriangle size={13} /> {t('val.keyBad')}
                     </span>
                   )}
                 </div>
                 <div className="field">
                   <span className="field-label">
-                    Device ID <span className="optional">Optional</span>
+                    {t('gen.deviceId')} <span className="optional">{t('common.optional')}</span>
                   </span>
                   <textarea
                     className="mono-input"
@@ -935,10 +916,7 @@ export default function App() {
                     placeholder="ZDEV1.…"
                     spellCheck={false}
                   />
-                  <span className="field-help">
-                    Leave empty to check signature and expiry only. Paste the customer&apos;s Device
-                    ID to also confirm the license belongs to that PC.
-                  </span>
+                  <span className="field-help">{t('val.deviceHelp')}</span>
                 </div>
                 <button
                   className="btn primary btn-large"
@@ -954,7 +932,7 @@ export default function App() {
                     })
                   }
                 >
-                  <BadgeCheck size={17} /> {busy ? 'Validating…' : 'Validate license'}
+                  <BadgeCheck size={17} /> {busy ? t('val.validating') : t('val.validate')}
                 </button>
               </section>
 
@@ -965,15 +943,13 @@ export default function App() {
                       {validateResult.valid ? <ShieldCheck size={20} /> : <ShieldX size={20} />}
                     </span>
                     <div>
-                      <h2>{validateResult.valid ? 'Valid license' : 'Invalid license'}</h2>
+                      <h2>{validateResult.valid ? t('val.valid') : t('val.invalid')}</h2>
                       <p>
-                        {validateResult.valid
-                          ? 'Signature, expiry and any requested device check passed.'
-                          : 'This key would not activate Zorvian. See the reason below.'}
+                        {validateResult.valid ? t('val.validHelp') : t('val.invalidHelp')}
                       </p>
                     </div>
                     <span className={validateResult.valid ? 'pill pill-ok' : 'pill pill-bad'}>
-                      {validateResult.valid ? 'Valid' : 'Invalid'}
+                      {validateResult.valid ? t('val.pillValid') : t('val.pillInvalid')}
                     </span>
                   </div>
                   {validateResult.reason && (
@@ -983,28 +959,28 @@ export default function App() {
                     </div>
                   )}
                   <p className="dim">
-                    Verified against:{' '}
+                    {t('val.verifiedAgainst')}{' '}
                     {validateResult.verifiedAgainst === 'generator-key'
-                      ? 'your signing key'
-                      : 'embedded development key'}
-                    {' · '}Device check: {validateResult.deviceChecked ? 'performed' : 'skipped'}
+                      ? t('val.againstOwn')
+                      : t('val.againstDev')}
+                    {' · '}{t('val.deviceCheck')} {validateResult.deviceChecked ? t('val.performed') : t('val.skipped')}
                   </p>
                   {validateResult.payload && (
                     <MetaGrid
                       items={[
                         {
-                          label: 'Business',
+                          label: t('common.business'),
                           value: `${validateResult.payload.businessName} (${validateResult.payload.ownerName})`,
                         },
-                        { label: 'Business ID', value: validateResult.payload.businessId, mono: true },
-                        { label: 'License ID', value: validateResult.payload.licenseId, mono: true },
+                        { label: t('common.businessId'), value: validateResult.payload.businessId, mono: true },
+                        { label: t('common.licenseId'), value: validateResult.payload.licenseId, mono: true },
                         {
-                          label: 'Type',
-                          value: `${validateResult.payload.type}${validateResult.payload.expiresAt ? ` — expires ${validateResult.payload.expiresAt.slice(0, 10)}` : ''}`,
+                          label: t('common.type'),
+                          value: `${t(validateResult.payload.type === 'lifetime' ? 'type.lifetime' : 'type.term')}${validateResult.payload.expiresAt ? ` — ${t('type.expires', { date: validateResult.payload.expiresAt.slice(0, 10) })}` : ''}`,
                         },
-                        { label: 'Issued', value: validateResult.payload.issuedAt.slice(0, 10) },
+                        { label: t('common.issued'), value: validateResult.payload.issuedAt.slice(0, 10) },
                         {
-                          label: 'Device',
+                          label: t('common.device'),
                           value: `${validateResult.payload.deviceFingerprint.slice(0, 16)}…`,
                           mono: true,
                         },
@@ -1019,32 +995,27 @@ export default function App() {
                     <section className="card rail-card help-card">
                       <div className="rail-head">
                         <BadgeCheck size={16} />
-                        <h2>What gets checked</h2>
+                        <h2>{t('val.whatChecked')}</h2>
                       </div>
                       <ul className="help-list">
-                        <li><strong>Signature</strong> — the key was really signed by your private key and not tampered with.</li>
-                        <li><strong>Expiry</strong> — term licenses past their date are rejected.</li>
-                        <li><strong>Device</strong> — only when you paste a Device ID; confirms the key belongs to that PC.</li>
+                        <li><strong>{t('val.checkSigTitle')}</strong> {t('val.checkSig')}</li>
+                        <li><strong>{t('val.checkExpTitle')}</strong> {t('val.checkExp')}</li>
+                        <li><strong>{t('val.checkDevTitle')}</strong> {t('val.checkDev')}</li>
                       </ul>
-                      <p className="dim">
-                        Use this when a customer says activation failed: paste their key (and Device
-                        ID) to see exactly why.
-                      </p>
+                      <p className="dim">{t('val.useWhen')}</p>
                     </section>
                   )}
                   <section className="card rail-card">
                     <div className="rail-head">
                       <KeyRound size={16} />
-                      <h2>Verified against</h2>
+                      <h2>{t('val.verifiedAgainstTitle')}</h2>
                     </div>
                     <p className="dim">
-                      {status?.publicKeyPem
-                        ? 'Your signing key. Keys signed by any other key will show as invalid.'
-                        : 'No signing key yet, so checks run against the embedded development key. Create your key in the Signing Key tab.'}
+                      {status?.publicKeyPem ? t('val.againstOwnHelp') : t('val.againstDevHelp')}
                     </p>
                     {!status?.publicKeyPem && (
                       <button className="btn" onClick={() => setTab('keys')}>
-                        <KeyRound size={15} /> Open Signing Key
+                        <KeyRound size={15} /> {t('common.openSigningKey')}
                       </button>
                     )}
                   </section>
@@ -1056,29 +1027,26 @@ export default function App() {
           {tab === 'history' && (
             <>
               <header className="page-head">
-                <p className="eyebrow">Records</p>
-                <h1>Issued licenses</h1>
-                <p>
-                  Every license generated on this PC. Reuse a Business ID when licensing another PC
-                  for the same business.
-                </p>
+                <p className="eyebrow">{t('hist.eyebrow')}</p>
+                <h1>{t('hist.title')}</h1>
+                <p>{t('hist.intro')}</p>
               </header>
               <div className="stat-strip">
                 <div className="stat">
                   <span className="stat-value">{history.length}</span>
-                  <span className="stat-label">Licenses issued</span>
+                  <span className="stat-label">{t('side.licensesIssued')}</span>
                 </div>
                 <div className="stat">
                   <span className="stat-value">{new Set(history.map((h) => h.businessId)).size}</span>
-                  <span className="stat-label">Businesses</span>
+                  <span className="stat-label">{t('side.businesses')}</span>
                 </div>
                 <div className="stat">
                   <span className="stat-value">{history.filter((h) => h.type === 'lifetime').length}</span>
-                  <span className="stat-label">Lifetime</span>
+                  <span className="stat-label">{t('type.lifetime')}</span>
                 </div>
                 <div className="stat">
                   <span className="stat-value">{history.filter((h) => h.type === 'term').length}</span>
-                  <span className="stat-label">Term</span>
+                  <span className="stat-label">{t('type.term')}</span>
                 </div>
               </div>
               <section className="card">
@@ -1086,14 +1054,14 @@ export default function App() {
                   <Search size={16} />
                   <input
                     className="search"
-                    placeholder="Search business, owner, Business ID…"
+                    placeholder={t('hist.searchPh')}
                     value={historySearch}
                     onChange={(e) => setHistorySearch(e.target.value)}
-                    aria-label="Search issued licenses"
+                    aria-label={t('hist.searchLabel')}
                   />
                   {history.length > 0 && (
                     <span className="search-count">
-                      {filteredHistory.length} of {history.length}
+                      {t('hist.of', { shown: filteredHistory.length, total: history.length })}
                     </span>
                   )}
                 </div>
@@ -1103,13 +1071,10 @@ export default function App() {
                     <span className="empty-icon">
                       <History size={24} />
                     </span>
-                    <h2>No licenses issued yet</h2>
-                    <p>
-                      Licenses you generate will appear here, so you can re-copy a key or reuse a
-                      customer&apos;s Business ID for their next PC.
-                    </p>
+                    <h2>{t('hist.emptyTitle')}</h2>
+                    <p>{t('hist.emptyHelp')}</p>
                     <button className="btn primary" onClick={() => setTab('generate')}>
-                      <Sparkles size={15} /> Generate your first license
+                      <Sparkles size={15} /> {t('hist.generateFirst')}
                     </button>
                   </div>
                 ) : filteredHistory.length === 0 ? (
@@ -1117,10 +1082,10 @@ export default function App() {
                     <span className="empty-icon">
                       <Search size={24} />
                     </span>
-                    <h2>No matches for “{historySearch}”</h2>
-                    <p>Try a different business name, owner, or Business ID.</p>
+                    <h2>{t('hist.noMatches', { query: historySearch })}</h2>
+                    <p>{t('hist.noMatchesHelp')}</p>
                     <button className="btn" onClick={() => setHistorySearch('')}>
-                      Clear search
+                      {t('hist.clearSearch')}
                     </button>
                   </div>
                 ) : (
@@ -1128,11 +1093,11 @@ export default function App() {
                     <table>
                       <thead>
                         <tr>
-                          <th>Business</th>
-                          <th>Type</th>
-                          <th>Issued</th>
-                          <th>Device</th>
-                          <th aria-label="Actions" />
+                          <th>{t('common.business')}</th>
+                          <th>{t('common.type')}</th>
+                          <th>{t('common.issued')}</th>
+                          <th>{t('common.device')}</th>
+                          <th aria-label={t('common.actions')} />
                         </tr>
                       </thead>
                       <tbody>
@@ -1146,7 +1111,7 @@ export default function App() {
                             </td>
                             <td>
                               <span className={h.type === 'lifetime' ? 'pill pill-gold' : 'pill'}>
-                                {h.type}
+                                {t(h.type === 'lifetime' ? 'type.lifetime' : 'type.term')}
                                 {h.expiresAt ? ` → ${h.expiresAt.slice(0, 10)}` : ''}
                               </span>
                             </td>
@@ -1155,7 +1120,7 @@ export default function App() {
                             <td className="actions">
                               {confirmDeleteId === h.licenseId ? (
                                 <span className="confirm-delete">
-                                  <span>Remove record?</span>
+                                  <span>{t('hist.removeRecord')}</span>
                                   <button
                                     className="btn btn-small btn-danger"
                                     disabled={busy}
@@ -1167,33 +1132,33 @@ export default function App() {
                                         );
                                         setHistory(r.entries);
                                         setConfirmDeleteId(null);
-                                      }, 'History record removed. The license itself is not revoked.')
+                                      }, t('hist.removedNotice'))
                                     }
                                   >
-                                    Remove
+                                    {t('hist.remove')}
                                   </button>
                                   <button
                                     className="btn btn-small"
                                     disabled={busy}
                                     onClick={() => setConfirmDeleteId(null)}
                                   >
-                                    Keep
+                                    {t('hist.keep')}
                                   </button>
                                 </span>
                               ) : (
                                 <>
                                   <button
                                     className="icon-btn"
-                                    title="Copy license key"
-                                    aria-label={`Copy license key for ${h.businessName}`}
+                                    title={t('gen.copyKey')}
+                                    aria-label={t('gen.copyKeyFor', { name: h.businessName })}
                                     onClick={() => copyText(h.licenseKey, h.licenseId)}
                                   >
                                     {copied === h.licenseId ? <Check size={15} /> : <Copy size={15} />}
                                   </button>
                                   <button
                                     className="icon-btn"
-                                    title="Export .zorvlicense"
-                                    aria-label={`Export license file for ${h.businessName}`}
+                                    title={t('hist.exportTitle')}
+                                    aria-label={t('hist.exportFor', { name: h.businessName })}
                                     disabled={busy}
                                     onClick={() =>
                                       run(async () => {
@@ -1201,7 +1166,7 @@ export default function App() {
                                           'license.export',
                                           { licenseKey: h.licenseKey },
                                         );
-                                        if (!r.cancelled) setNotice(`License exported to ${r.path}`);
+                                        if (!r.cancelled) setNotice(t('gen.exportedTo', { path: r.path ?? '' }));
                                       })
                                     }
                                   >
@@ -1209,8 +1174,8 @@ export default function App() {
                                   </button>
                                   <button
                                     className="icon-btn danger"
-                                    title="Remove from history (does not revoke the license)"
-                                    aria-label={`Remove ${h.businessName} from history`}
+                                    title={t('hist.removeTitle')}
+                                    aria-label={t('hist.removeFor', { name: h.businessName })}
                                     disabled={busy}
                                     onClick={() => setConfirmDeleteId(h.licenseId)}
                                   >
@@ -1227,9 +1192,7 @@ export default function App() {
                 )}
                 {history.length > 0 && (
                   <p className="field-help">
-                    <Info size={13} /> Removing a history record does <strong>not</strong> revoke
-                    the license — an issued key keeps working on the customer&apos;s PC. To replace
-                    a license, issue a new one.
+                    <Info size={13} /> {t('hist.removeWarn')}
                   </p>
                 )}
               </section>
@@ -1239,14 +1202,9 @@ export default function App() {
           {tab === 'keys' && (
             <>
               <header className="page-head">
-                <p className="eyebrow">Security</p>
-                <h1>Signing key</h1>
-                <p>
-                  The private key signs every customer license. It is stored encrypted with your
-                  passphrase and never leaves this app except as an encrypted backup you export. If
-                  you lose the passphrase or the key file, you cannot issue licenses that existing
-                  customer builds will accept.
-                </p>
+                <p className="eyebrow">{t('keys.eyebrow')}</p>
+                <h1>{t('keys.title')}</h1>
+                <p>{t('keys.intro')}</p>
               </header>
 
               <div className="keys-grid">
@@ -1257,22 +1215,18 @@ export default function App() {
                       <KeyRound size={19} />
                     </span>
                     <div>
-                      <h2>First run — create your signing key</h2>
-                      <p>
-                        Choose a strong passphrase (at least 8 characters; longer is much better).
-                        After creation, export the public key for the main app build and an encrypted
-                        backup of the private key to a safe place (e.g. a pen drive kept offline).
-                      </p>
+                      <h2>{t('keys.firstRunTitle')}</h2>
+                      <p>{t('keys.firstRunHelp')}</p>
                     </div>
                   </div>
                   <div className="grid2">
                     <div>
                       <PasswordField
-                        label="Passphrase"
+                        label={t('keys.passphrase')}
                         value={passphrase}
                         onChange={setPassphrase}
                         autoComplete="new-password"
-                        placeholder="A long passphrase only you know"
+                        placeholder={t('keys.passphrasePh')}
                       />
                       <div className="strength" aria-live="polite">
                         <div className="strength-bars">
@@ -1287,33 +1241,29 @@ export default function App() {
                         </div>
                         <span className="strength-label">
                           {passphrase
-                            ? `${strength.label}${passphrase.length < 8 ? ' — at least 8 characters' : ''}`
-                            : 'Use 12+ characters with mixed case, numbers and symbols.'}
+                            ? `${t(strength.labelKey)}${passphrase.length < 8 ? ` ${t('strength.atLeast8')}` : ''}`
+                            : t('strength.hint')}
                         </span>
                       </div>
                     </div>
                     <PasswordField
-                      label="Confirm passphrase"
+                      label={t('keys.confirmPassphrase')}
                       value={confirmPassphrase}
                       onChange={setConfirmPassphrase}
                       autoComplete="new-password"
-                      placeholder="Type it again"
+                      placeholder={t('keys.confirmPh')}
                       help={
                         confirmPassphrase === ''
-                          ? 'Re-type the passphrase to catch typos — there is no recovery if it is wrong.'
+                          ? t('keys.confirmHelpEmpty')
                           : confirmPassphrase === passphrase
-                            ? 'Passphrases match.'
-                            : 'Passphrases do not match yet.'
+                            ? t('keys.confirmMatch')
+                            : t('keys.confirmNoMatch')
                       }
                     />
                   </div>
                   <div className="alert warn">
                     <AlertTriangle size={17} />
-                    <span>
-                      <strong>Write this passphrase down and store it offline.</strong> It cannot be
-                      reset. Without it, this key — and every future license for builds using it —
-                      is lost.
-                    </span>
+                    <span>{t('keys.writeDown')}</span>
                   </div>
                   <button
                     className="btn primary btn-large"
@@ -1321,15 +1271,15 @@ export default function App() {
                     onClick={() =>
                       run(async () => {
                         if (passphrase !== confirmPassphrase)
-                          throw new Error('Passphrases do not match.');
+                          throw new Error(t('keys.passNoMatchError'));
                         setStatus(await invoke<KeyStatus>('key.create', { passphrase }));
                         setPassphrase('');
                         setConfirmPassphrase('');
                         await refresh();
-                      }, 'Signing key created and unlocked. Now export the public key and an encrypted backup below.')
+                      }, t('keys.createdNotice'))
                     }
                   >
-                    <KeyRound size={16} /> {busy ? 'Creating key…' : 'Create signing key'}
+                    <KeyRound size={16} /> {busy ? t('keys.creating') : t('keys.create')}
                   </button>
                 </section>
               )}
@@ -1341,23 +1291,21 @@ export default function App() {
                       <Lock size={19} />
                     </span>
                     <div>
-                      <h2>Unlock signing key</h2>
+                      <h2>{t('keys.unlockTitle')}</h2>
                       <p>
-                        Enter your passphrase to sign licenses in this session.
-                        {status.createdAt
-                          ? ` Key created ${status.createdAt.slice(0, 10)}.`
-                          : ''}
+                        {t('keys.unlockHelp')}
+                        {status.createdAt ? ` ${t('keys.keyCreated', { date: status.createdAt.slice(0, 10) })}` : ''}
                       </p>
                     </div>
-                    <span className="pill pill-warn">Locked</span>
+                    <span className="pill pill-warn">{t('side.locked')}</span>
                   </div>
                   <div className="field-narrow">
                     <PasswordField
-                      label="Passphrase"
+                      label={t('keys.passphrase')}
                       value={passphrase}
                       onChange={setPassphrase}
                       autoComplete="current-password"
-                      placeholder="Your signing-key passphrase"
+                      placeholder={t('keys.passphraseUnlockPh')}
                       autoFocus
                       onEnter={() => document.getElementById('unlock-btn')?.click()}
                     />
@@ -1370,10 +1318,10 @@ export default function App() {
                       run(async () => {
                         setStatus(await invoke<KeyStatus>('key.unlock', { passphrase }));
                         setPassphrase('');
-                      }, 'Signing key unlocked for this session.')
+                      }, t('keys.unlockedNotice'))
                     }
                   >
-                    <Unlock size={16} /> {busy ? 'Unlocking…' : 'Unlock'}
+                    <Unlock size={16} /> {busy ? t('keys.unlocking') : t('keys.unlock')}
                   </button>
                 </section>
               )}
@@ -1385,25 +1333,24 @@ export default function App() {
                       <Unlock size={19} />
                     </span>
                     <div>
-                      <h2>Signing key unlocked</h2>
+                      <h2>{t('keys.unlockedTitle')}</h2>
                       <p>
-                        You can generate licenses now. Lock it when you finish, especially on a
-                        shared PC.
-                        {status.createdAt ? ` Key created ${status.createdAt.slice(0, 10)}.` : ''}
+                        {t('keys.unlockedHelp')}
+                        {status.createdAt ? ` ${t('keys.keyCreated', { date: status.createdAt.slice(0, 10) })}` : ''}
                       </p>
                     </div>
-                    <span className="pill pill-ok">Unlocked</span>
+                    <span className="pill pill-ok">{t('side.unlocked')}</span>
                   </div>
                   <div className="row">
                     <button className="btn primary" onClick={() => setTab('generate')}>
-                      <Sparkles size={15} /> Generate a license
+                      <Sparkles size={15} /> {t('keys.generateLicense')}
                     </button>
                     <button
                       className="btn"
                       disabled={busy}
                       onClick={() => run(async () => setStatus(await invoke<KeyStatus>('key.lock')))}
                     >
-                      <Lock size={15} /> Lock now
+                      <Lock size={15} /> {t('keys.lockNow')}
                     </button>
                   </div>
                 </section>
@@ -1416,24 +1363,20 @@ export default function App() {
                       <Fingerprint size={19} />
                     </span>
                     <div>
-                      <h2>Public key — embed in the main app</h2>
-                      <p>
-                        Customer builds verify licenses with this public key only. Set it as the{' '}
-                        <code>ZORVIAN_LICENSE_PUBLIC_KEY_PEM</code> repository variable when building
-                        Zorvian Commerce Suite. It is safe to share — it cannot sign licenses.
-                      </p>
+                      <h2>{t('keys.publicTitle')}</h2>
+                      <p>{t('keys.publicHelp')}</p>
                     </div>
-                    <span className="pill">Safe to share</span>
+                    <span className="pill">{t('keys.safeToShare')}</span>
                   </div>
                   <div className="key-block">
                     <div className="key-block-head">
-                      <span>Public key PEM</span>
+                      <span>{t('keys.publicPem')}</span>
                       <button
                         className="btn btn-small"
                         onClick={() => copyText(status.publicKeyPem as string, 'pubkey')}
                       >
                         {copied === 'pubkey' ? <Check size={14} /> : <Copy size={14} />}
-                        {copied === 'pubkey' ? 'Copied' : 'Copy'}
+                        {copied === 'pubkey' ? t('common.copied') : t('common.copy')}
                       </button>
                     </div>
                     <textarea rows={4} readOnly value={status.publicKeyPem} spellCheck={false} />
@@ -1444,7 +1387,7 @@ export default function App() {
                       onClick={() => copyText(status.publicKeyPem as string, 'pubkey')}
                     >
                       {copied === 'pubkey' ? <Check size={15} /> : <Copy size={15} />}
-                      {copied === 'pubkey' ? 'Copied to clipboard' : 'Copy public key PEM'}
+                      {copied === 'pubkey' ? t('common.copiedClipboard') : t('keys.copyPublic')}
                     </button>
                     <button
                       className="btn"
@@ -1454,11 +1397,11 @@ export default function App() {
                           const r = await invoke<{ cancelled: boolean; path?: string }>(
                             'key.exportPublic',
                           );
-                          if (!r.cancelled) setNotice(`Public key exported to ${r.path}`);
+                          if (!r.cancelled) setNotice(t('keys.publicExported', { path: r.path ?? '' }));
                         })
                       }
                     >
-                      <Download size={15} /> Export .pem
+                      <Download size={15} /> {t('keys.exportPem')}
                     </button>
                   </div>
                 </section>
@@ -1470,12 +1413,8 @@ export default function App() {
                     <FileKey2 size={19} />
                   </span>
                   <div>
-                    <h2>Encrypted key backup / transfer</h2>
-                    <p>
-                      Export produces an encrypted file that still needs your passphrase. Import
-                      restores it on another PC. Keep at least one backup offline — it is your only
-                      recovery path if this PC is lost.
-                    </p>
+                    <h2>{t('keys.backupTitle')}</h2>
+                    <p>{t('keys.backupHelp')}</p>
                   </div>
                 </div>
                 <div className="row">
@@ -1488,14 +1427,14 @@ export default function App() {
                           'key.exportEncrypted',
                         );
                         if (!r.cancelled)
-                          setNotice(`Encrypted key exported to ${r.path}. Keep it private and offline.`);
+                          setNotice(t('keys.encryptedExported', { path: r.path ?? '' }));
                       })
                     }
                   >
-                    <Download size={15} /> Export encrypted key
+                    <Download size={15} /> {t('keys.exportEncrypted')}
                   </button>
                   {!status?.hasKey && (
-                    <span className="field-help">Create a signing key first to enable backup export.</span>
+                    <span className="field-help">{t('keys.createFirstBackup')}</span>
                   )}
                 </div>
 
@@ -1504,32 +1443,24 @@ export default function App() {
                 <div className="danger-zone">
                   <div className="danger-head">
                     <ShieldAlert size={17} />
-                    <h3>Import an encrypted key</h3>
+                    <h3>{t('keys.importTitle')}</h3>
                   </div>
                   {status?.hasKey ? (
                     <div className="alert error">
                       <AlertTriangle size={17} />
-                      <span>
-                        <strong>This replaces your current signing key.</strong> Licenses signed
-                        with the old key remain valid in customer builds that embed the old public
-                        key, but you could no longer issue new licenses for them. Only import if you
-                        are restoring your own backup or deliberately rotating keys.
-                      </span>
+                      <span>{t('keys.replaceWarn')}</span>
                     </div>
                   ) : (
-                    <p className="dim">
-                      Restoring from a backup? Import the encrypted key file and enter the
-                      passphrase it was created with.
-                    </p>
+                    <p className="dim">{t('keys.restoreHelp')}</p>
                   )}
                   <div className="field-narrow">
                     <PasswordField
-                      label="Import passphrase"
-                      help="The passphrase of the file being imported (may differ from this PC's)."
+                      label={t('keys.importPassphrase')}
+                      help={t('keys.importPassHelp')}
                       value={importPassphrase}
                       onChange={setImportPassphrase}
                       autoComplete="off"
-                      placeholder="Passphrase of the backup file"
+                      placeholder={t('keys.importPassPh')}
                     />
                   </div>
                   {status?.hasKey && (
@@ -1539,7 +1470,7 @@ export default function App() {
                         checked={confirmReplace}
                         onChange={(e) => setConfirmReplace(e.target.checked)}
                       />
-                      I understand importing will permanently replace the current signing key
+                      {t('keys.confirmReplace')}
                     </label>
                   )}
                   <button
@@ -1555,13 +1486,13 @@ export default function App() {
                           setStatus(r);
                           setImportPassphrase('');
                           setConfirmReplace(false);
-                          setNotice('Signing key imported and unlocked.');
+                          setNotice(t('keys.importedNotice'));
                         }
                       })
                     }
                   >
                     <Upload size={15} />{' '}
-                    {status?.hasKey ? 'Replace key from file…' : 'Import encrypted key file…'}
+                    {status?.hasKey ? t('keys.replaceFromFile') : t('keys.importFile')}
                   </button>
                 </div>
               </section>

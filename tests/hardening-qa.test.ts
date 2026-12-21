@@ -45,15 +45,15 @@ async function makeService(): Promise<ZorvianService> {
   });
   await s.dispatch('system.setupBusiness', {
     businessName: 'QA Shop', ownerName: 'Owner', phone: '01700000000',
-    adminUsername: 'admin', adminPassword: 'secret1',
+    adminUsername: 'admin', adminPassword: 'secret1234',
   });
   await s.dispatch('system.activate', { licenseKey: 'GOOD-KEY' });
-  const login = await s.dispatch('auth.login', { username: 'admin', password: 'secret1' }) as Any;
+  const login = await s.dispatch('auth.login', { username: 'admin', password: 'secret1234' }) as Any;
   token = login.token;
   return s;
 }
 
-async function loginAs(username: string, password = 'secret1'): Promise<string> {
+async function loginAs(username: string, password = 'secret1234'): Promise<string> {
   const login = await svc.dispatch('auth.login', { username, password }) as Any;
   return login.token as string;
 }
@@ -85,12 +85,12 @@ describe('authentication & sessions', () => {
   });
 
   it('stores salted scrypt password hashes, never plaintext', async () => {
-    await call('users.create', { data: { username: 'second', password: 'secret1', name: 'Two', roleName: 'Manager' } });
+    await call('users.create', { data: { username: 'second', password: 'secret1234', name: 'Two', roleName: 'Manager' } });
     const rows = (svc as Any).db
       .prepare('SELECT username, password_hash FROM users ORDER BY username').all() as Any[];
     for (const r of rows) {
-      expect(String(r.password_hash)).toMatch(/^scrypt:[0-9a-f]{32}:[0-9a-f]{128}$/);
-      expect(String(r.password_hash)).not.toContain('secret1');
+      expect(String(r.password_hash)).toMatch(/^scrypt:32768:8:1:[0-9a-f]{32}:[0-9a-f]{128}$/); // M4: params stored
+      expect(String(r.password_hash)).not.toContain('secret1234');
     }
     // Same password, different salts => different stored hashes.
     expect(rows[0].password_hash).not.toBe(rows[1].password_hash);
@@ -119,32 +119,35 @@ describe('authentication & sessions', () => {
 
   it('expired sessions are rejected and deleted', async () => {
     const t = await loginAs('admin');
-    (svc as Any).db.prepare("UPDATE sessions SET expires_at = '2000-01-01T00:00:00.000Z' WHERE token = ?").run(t);
+    // Sessions store only the SHA-256 hash of the token (M9).
+    const { createHash } = await import('node:crypto');
+    const tokenHash = createHash('sha256').update(t).digest('hex');
+    (svc as Any).db.prepare("UPDATE sessions SET expires_at = '2000-01-01T00:00:00.000Z' WHERE token = ?").run(tokenHash);
     await expect(call('auth.me', {}, t)).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
-    const left = (svc as Any).db.prepare('SELECT COUNT(*) AS n FROM sessions WHERE token = ?').get(t) as Any;
+    const left = (svc as Any).db.prepare('SELECT COUNT(*) AS n FROM sessions WHERE token = ?').get(tokenHash) as Any;
     expect(Number(left.n)).toBe(0);
   });
 
   it('changePassword requires the current password and kills other sessions', async () => {
     const other = await loginAs('admin');
-    await expect(call('auth.changePassword', { currentPassword: 'wrong', newPassword: 'newpass1' }))
+    await expect(call('auth.changePassword', { currentPassword: 'wrong', newPassword: 'newpass123' }))
       .rejects.toThrow(/Current password is incorrect/);
-    await call('auth.changePassword', { currentPassword: 'secret1', newPassword: 'newpass1' });
+    await call('auth.changePassword', { currentPassword: 'secret1234', newPassword: 'newpass123' });
     await expect(call('auth.me', {}, other)).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
     await expect(call('auth.me')).resolves.toBeTruthy(); // current session survives
-    await expect(svc.dispatch('auth.login', { username: 'admin', password: 'secret1' }))
+    await expect(svc.dispatch('auth.login', { username: 'admin', password: 'secret1234' }))
       .rejects.toThrow(/Invalid username or password/);
-    await expect(loginAs('admin', 'newpass1')).resolves.toMatch(/^[0-9a-f]{64}$/);
+    await expect(loginAs('admin', 'newpass123')).resolves.toMatch(/^[0-9a-f]{64}$/);
   });
 
   it('disabled users cannot sign in and live sessions stop working', async () => {
     const created = await call('users.create', {
-      data: { username: 'staff', password: 'secret1', name: 'Staff', roleName: 'Manager' },
+      data: { username: 'staff', password: 'secret1234', name: 'Staff', roleName: 'Manager' },
     });
     const t = await loginAs('staff');
     await call('users.update', { id: created.id, data: { active: false } });
     await expect(call('auth.me', {}, t)).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
-    await expect(svc.dispatch('auth.login', { username: 'staff', password: 'secret1' }))
+    await expect(svc.dispatch('auth.login', { username: 'staff', password: 'secret1234' }))
       .rejects.toThrow(/disabled/);
   });
 });
@@ -156,7 +159,7 @@ describe('RBAC denial on sensitive methods (server-side)', () => {
       data: { name: 'QA Minimal', permissions: { dashboard: ['view'], orders: ['view'] } },
     });
     const created = await call('users.create', {
-      data: { username: 'minimal', password: 'secret1', name: 'Min', roleName: 'QA Minimal' },
+      data: { username: 'minimal', password: 'secret1234', name: 'Min', roleName: 'QA Minimal' },
     });
     expect(created.roleName).toBe('QA Minimal');
     const t = await loginAs('minimal');
@@ -164,7 +167,7 @@ describe('RBAC denial on sensitive methods (server-side)', () => {
     await expect(call('orders.list', {}, t)).resolves.toBeTruthy();
 
     const denied: [string, Any][] = [
-      ['users.list', {}], ['users.create', { data: { username: 'x', password: 'secret1' } }],
+      ['users.list', {}], ['users.create', { data: { username: 'x', password: 'secret1234' } }],
       ['roles.create', { data: { name: 'Evil', permissions: {} } }],
       ['roles.list', {}], ['audit.list', {}],
       ['settings.get', {}], ['settings.update', { data: { currency: 'USD' } }],
@@ -190,7 +193,7 @@ describe('RBAC denial on sensitive methods (server-side)', () => {
 
   it('seed Warehouse Staff cannot reach users, settings, backup or reports export', async () => {
     await call('users.create', {
-      data: { username: 'wh', password: 'secret1', name: 'WH', roleName: 'Warehouse Staff' },
+      data: { username: 'wh', password: 'secret1234', name: 'WH', roleName: 'Warehouse Staff' },
     });
     const t = await loginAs('wh');
     for (const method of ['users.list', 'settings.update', 'backup.create', 'audit.list']) {
@@ -303,9 +306,9 @@ describe('license gate (real Ed25519 verification)', () => {
     try {
       await s2.dispatch('system.setupBusiness', {
         businessName: 'QA Shop', ownerName: 'Owner',
-        adminUsername: 'admin', adminPassword: 'secret1',
+        adminUsername: 'admin', adminPassword: 'secret1234',
       });
-      await expect(s2.dispatch('auth.login', { username: 'admin', password: 'secret1' }))
+      await expect(s2.dispatch('auth.login', { username: 'admin', password: 'secret1234' }))
         .rejects.toMatchObject({ code: 'UNLICENSED' });
       await expect(s2.dispatch('dashboard.summary', {})).rejects.toMatchObject({ code: 'UNLICENSED' });
       await expect(s2.dispatch('system.activate', { licenseKey: 'ZORV1.forged.key' }))
@@ -314,7 +317,7 @@ describe('license gate (real Ed25519 verification)', () => {
       const good = generateLicense({ ...base, type: 'lifetime' }, keys.privateKeyPem);
       const status = await s2.dispatch('system.activate', { licenseKey: good }) as Any;
       expect(status.licensed).toBe(true);
-      await expect(s2.dispatch('auth.login', { username: 'admin', password: 'secret1' }))
+      await expect(s2.dispatch('auth.login', { username: 'admin', password: 'secret1234' }))
         .resolves.toBeTruthy();
     } finally {
       s2.close(); fs.rmSync(dir2, { recursive: true, force: true });

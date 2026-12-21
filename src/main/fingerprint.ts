@@ -3,7 +3,9 @@
  *
  * On Windows the fingerprint is derived from stable hardware identifiers read
  * via CIM (Win32_ComputerSystemProduct UUID, Win32_BaseBoard serial,
- * Win32_BIOS serial, Win32_Processor ProcessorId). These survive Windows
+ * Win32_BIOS serial). Win32_Processor ProcessorId is deliberately NOT used:
+ * it is identical across PCs with the same CPU model, so it is not a device
+ * identifier (SECURITY_REVIEW M8). These survive Windows
  * reinstallation / OS corruption; they do NOT survive a motherboard
  * replacement, which is expected — the owner re-issues a license then.
  *
@@ -52,12 +54,23 @@ const PLACEHOLDERS = new Set([
   'ffffffff-ffff-ffff-ffff-ffffffffffff',
   '000000000000',
   'ffffffffffff',
+  '0123456789abcdef',
+  '1234567890',
+  'to be filled by oem',
+  'system manufacturer',
+  'system product name',
+  'invalid',
+  'empty',
+  'not available',
+  'no serial number',
+  'asset tag',
+  'chassis asset tag',
 ]);
 
 /** Normalise and validate a raw hardware identifier; null if placeholder/junk. */
 export function sanitiseIdentifier(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
-  const value = raw.trim().replace(/\s+/g, ' ');
+  const value = raw.trim().replace(/^\{|\}$/g, '').replace(/\s+/g, ' ');
   if (value.length < 4) return null;
   const lower = value.toLowerCase();
   if (PLACEHOLDERS.has(lower)) return null;
@@ -104,7 +117,6 @@ const WINDOWS_CIM_SCRIPT = [
   '$o.systemUuid=(Get-CimInstance Win32_ComputerSystemProduct).UUID',
   '$o.motherboardSerial=(Get-CimInstance Win32_BaseBoard).SerialNumber',
   '$o.biosSerial=(Get-CimInstance Win32_BIOS).SerialNumber',
-  '$o.processorId=(Get-CimInstance Win32_Processor | Select-Object -First 1).ProcessorId',
   '$o | ConvertTo-Json -Compress',
 ].join('; ');
 

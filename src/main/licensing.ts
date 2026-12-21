@@ -9,6 +9,7 @@
  */
 import {
   createCipheriv,
+  createHash,
   createDecipheriv,
   createPrivateKey,
   createPublicKey,
@@ -277,23 +278,66 @@ export function parseLicense(key: string): { payload: LicensePayload; signature:
   return { payload, signature };
 }
 
-function componentHashes(
+// SECURITY (M8): fuzzy matching must not be satisfiable by duplicates, a
+// single component, cross-name matches, weak/generic identifiers, or hashes
+// of well-known placeholder serials ("To be filled by O.E.M.", all-zero UUID,
+// …) that are identical across thousands of PCs.
+const WEAK_COMPONENTS = new Set(['processorId', 'hostFallback']);
+const PLACEHOLDER_SERIALS = [
+  '', 'to be filled by o.e.m.', 'to be filled by o.e.m', 'default string',
+  'none', 'n/a', 'na', 'not applicable', 'not specified', 'unknown',
+  'system serial number', 'serial number', 'oem', '0123456789', '123456789',
+  '00000000-0000-0000-0000-000000000000', 'ffffffff-ffff-ffff-ffff-ffffffffffff',
+  '000000000000', 'ffffffffffff',
+];
+/** Hashes that a placeholder serial would produce for a given component name
+ *  (same construction as fingerprint.ts hashComponent). */
+function placeholderHashes(name: string): Set<string> {
+  return new Set(PLACEHOLDER_SERIALS.map((v) =>
+    createHash('sha256').update(`zorvian-component:${name}:${v}`).digest('hex')));
+}
+/** Normalised name -> hash map with junk entries removed: non-hex/empty
+ *  hashes and placeholder-serial hashes never count as evidence. */
+function componentMap(
   components: Record<string, string> | string[] | undefined,
-): string[] {
-  if (!components) return [];
+): Map<string, string> {
+  const out = new Map<string, string>();
+  if (!components || Array.isArray(components)) return out;
+  for (const [name, value] of Object.entries(components)) {
+    if (typeof value !== 'string') continue;
+    const hash = value.trim().toLowerCase();
+    if (!/^[0-9a-f]{64}$/.test(hash)) continue;
+    if (placeholderHashes(name).has(hash)) continue;
+    out.set(name, hash);
+  }
+  return out;
+}
+function componentHashSet(
+  components: Record<string, string> | string[] | undefined,
+): Set<string> {
+  if (!components) return new Set();
   const values = Array.isArray(components) ? components : Object.values(components);
-  return values.filter((v) => typeof v === 'string').map((v) => v.toLowerCase());
+  return new Set(values
+    .filter((v) => typeof v === 'string')
+    .map((v) => v.trim().toLowerCase())
+    .filter((v) => /^[0-9a-f]{64}$/.test(v)));
 }
 
 /**
  * Device matching rules:
  *  - Exact fingerprint match always passes (normal case; survives OS reinstall
  *    because the fingerprint derives from hardware, not the OS install).
- *  - Otherwise, if the license carries component hashes and the current device
- *    supplies component hashes, at least 2 components must match (or the single
- *    component, if the license only recorded one). This tolerates one hardware
- *    identifier changing/disappearing (e.g. a BIOS serial reported differently
- *    after a firmware update) without accepting a different machine.
+ *  - Otherwise fuzzy matching requires at least 2 DISTINCT strong component
+ *    types matching by name AND hash (systemUuid, motherboardSerial,
+ *    biosSerial, machineId, …). Duplicate hashes count once, a license
+ *    carrying a single component can never fuzzy-pass, weak identifiers
+ *    (processorId — identical across PCs with the same CPU model — and the
+ *    hostname fallback) do not count, and placeholder-serial hashes are
+ *    ignored. This tolerates one hardware identifier changing/disappearing
+ *    (e.g. a BIOS serial reported differently after a firmware update)
+ *    without accepting a different machine.
+ *  - Legacy licenses carrying a bare hash list (no names) need 2 distinct
+ *    hashes that match strong-named components of the current device.
  *  - Anything else fails.
  */
 export function deviceMatches(payload: LicensePayload, device: DeviceIdentity): boolean {
@@ -302,11 +346,32 @@ export function deviceMatches(payload: LicensePayload, device: DeviceIdentity): 
   if (expected && actual && expected.length === actual.length) {
     if (timingSafeEqual(Buffer.from(expected), Buffer.from(actual))) return true;
   }
-  const licensed = componentHashes(payload.deviceComponents);
-  const current = new Set(componentHashes(device.components));
-  if (licensed.length === 0 || current.size === 0) return false;
-  const matches = licensed.filter((h) => current.has(h)).length;
-  return matches >= Math.min(2, licensed.length);
+  const current = componentMap(device.components);
+  if (current.size === 0) return false;
+  const licensedMap = componentMap(payload.deviceComponents);
+  if (licensedMap.size > 0) {
+    const matchedTypes = new Set<string>();
+    const matchedHashes = new Set<string>();
+    for (const [name, hash] of licensedMap) {
+      if (WEAK_COMPONENTS.has(name)) continue;
+      if (current.get(name) === hash && !matchedHashes.has(hash)) {
+        matchedTypes.add(name);
+        matchedHashes.add(hash);
+      }
+    }
+    return matchedTypes.size >= 2;
+  }
+  // Bare hash list: dedupe, and only hashes belonging to strong current
+  // components count (placeholder hashes are already excluded from current).
+  const licensed = componentHashSet(payload.deviceComponents);
+  if (licensed.size === 0) return false;
+  const strongCurrent = new Map([...current].filter(([name]) => !WEAK_COMPONENTS.has(name)));
+  const matched = new Set<string>();
+  for (const [name, hash] of strongCurrent) {
+    void name;
+    if (licensed.has(hash)) matched.add(hash);
+  }
+  return matched.size >= 2;
 }
 
 export interface VerifyOptions {

@@ -6,6 +6,13 @@ import { ZorvianService } from './service';
 import { ApiError } from './helpers';
 import { verifyLicense, isUsingDevelopmentPublicKey } from './licensing';
 import { getDeviceFingerprint, encodeDeviceId, formatDeviceId } from './fingerprint';
+import { readDemoFlag } from './demo';
+
+// Demo build detection: the packaged demo app's package.json carries
+// "zorvianDemo": true (electron-builder.demo.json extraMetadata), read from
+// the app path. ZORVIAN_DEMO=1 works only unpackaged (dev/tests) — a normal
+// packaged build has no runtime demo toggle.
+const IS_DEMO = readDemoFlag(app.getAppPath(), app.isPackaged);
 
 let service: ZorvianService | null = null;
 let mainWindow: BrowserWindow | null = null;
@@ -13,9 +20,13 @@ let mainWindow: BrowserWindow | null = null;
 function createService(): ZorvianService {
   const userData = app.getPath('userData');
   return new ZorvianService({
-    dbPath: path.join(userData, 'zorvian.db'),
+    // Demo data lives in its own database file (and, via the distinct
+    // packaged app name, its own userData directory): the normal database
+    // is never opened, seeded or reset by the demo.
+    dbPath: path.join(userData, IS_DEMO ? 'zorvian-demo.db' : 'zorvian.db'),
     dataDir: userData,
     version: app.getVersion(),
+    demo: IS_DEMO,
     // Fuzzy component matching happens inside verifyLicense.
     verifyLicense: (key, device) => verifyLicense(key, device),
     getFingerprint: () => getDeviceFingerprint(),
@@ -28,7 +39,7 @@ function createService(): ZorvianService {
 function createWindow(): void {
   mainWindow = new BrowserWindow({
     width: 1400, height: 900, minWidth: 1024, minHeight: 640,
-    title: 'Zorvian Commerce Suite',
+    title: IS_DEMO ? 'Zorvian Demo' : 'Zorvian Commerce Suite',
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.js'),
@@ -41,7 +52,7 @@ function createWindow(): void {
     if (url.startsWith('https://') || url.startsWith('mailto:')) void shell.openExternal(url);
     return { action: 'deny' };
   });
-  const devUrl = process.env.VITE_DEV_SERVER_URL;
+  const devUrl = app.isPackaged ? undefined : process.env.VITE_DEV_SERVER_URL;
   if (devUrl) void mainWindow.loadURL(devUrl);
   else void mainWindow.loadFile(path.join(__dirname, '../../dist/index.html'));
   mainWindow.on('closed', () => { mainWindow = null; });

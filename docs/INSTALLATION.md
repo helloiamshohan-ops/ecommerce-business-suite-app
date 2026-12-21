@@ -77,8 +77,9 @@ the EXE alone does not move your data — use
 2. **Business setup.** Enter business name, owner name, phone, address, and
    create the first administrator (Owner) username and password. Keep this
    password safe — it controls the whole system.
-3. **Settings.** Add your logo, invoice header/footer, contact details,
-   currency/date preferences and print settings (paper sizes, margins).
+3. **Settings.** Add your business logo (below), invoice header/footer,
+   contact details, currency/date preferences and print settings (paper
+   sizes, margins).
 4. **Users & roles** (optional, recommended): create accounts for staff with
    only the permissions they need.
 5. **Multi-PC?** Decide which PC is the host before entering real data, and
@@ -106,3 +107,21 @@ you no longer need them, and keep a backup copy first.
 
 Developer: **Shohan Khan** — <helloiamshohan@gmail.com>. See
 [TROUBLESHOOTING.md](TROUBLESHOOTING.md) first for common issues.
+
+## Your business logo
+
+In **Settings** (Owner/Administrator accounts only) you can upload your
+shop's logo. It then appears inside the app and at the top of printed
+thermal labels, A4 delivery slips and A4 invoices.
+
+- Accepted formats: **PNG, JPG or WebP**, up to **2 MB**. SVG files are not
+  accepted — export a PNG from your design tool instead. A wide, transparent
+  PNG usually prints best; very tall logos are automatically scaled down so
+  they cannot distort labels or invoices.
+- Replacing the logo removes the old one; **Remove logo** deletes it from
+  this PC. The logo is stored on the host PC, so LAN client PCs and printed
+  documents pick it up automatically.
+- The logo does **not** change the Zorvian app icon on your desktop/Start
+  menu — that icon is part of the program itself.
+- Database backups do not include the logo file yet: after restoring a
+  backup on a new PC, upload the logo again in Settings.

@@ -28,10 +28,10 @@ async function makeService(): Promise<ZorvianService> {
   });
   await s.dispatch('system.setupBusiness', {
     businessName: 'Test Shop', ownerName: 'Owner', phone: '01700000000',
-    adminUsername: 'admin', adminPassword: 'secret1',
+    adminUsername: 'admin', adminPassword: 'secret1234',
   });
   await s.dispatch('system.activate', { licenseKey: 'GOOD-KEY' });
-  const login = await s.dispatch('auth.login', { username: 'admin', password: 'secret1' }) as any;
+  const login = await s.dispatch('auth.login', { username: 'admin', password: 'secret1234' }) as any;
   token = login.token;
   return s;
 }
@@ -230,8 +230,8 @@ describe('returns / refund / restock', () => {
 
 describe('RBAC', () => {
   it('denies restricted role server-side', async () => {
-    await call('users.create', { data: { username: 'warehouse', password: 'secret1', name: 'WH', roleName: 'Warehouse Staff' } });
-    const login = await svc.dispatch('auth.login', { username: 'warehouse', password: 'secret1' }) as any;
+    await call('users.create', { data: { username: 'warehouse', password: 'secret1234', name: 'WH', roleName: 'Warehouse Staff' } });
+    const login = await svc.dispatch('auth.login', { username: 'warehouse', password: 'secret1234' }) as any;
     const asWh = (m: string, params: Record<string, unknown> = {}): Promise<any> =>
       svc.dispatch(m, { ...params, _token: login.token });
     await expect(asWh('expenses.create', { amountPaisa: 1000 })).rejects.toMatchObject({ code: 'FORBIDDEN' });
@@ -254,7 +254,7 @@ describe('backup / restore', () => {
     const restored = await call('backup.restore', { path: backup.path, confirm: true });
     expect(restored.ok).toBe(true);
     // Sessions were in the restored DB; sign in again.
-    const login = await svc.dispatch('auth.login', { username: 'admin', password: 'secret1' }) as any;
+    const login = await svc.dispatch('auth.login', { username: 'admin', password: 'secret1234' }) as any;
     token = login.token;
     list = await call('products.list', { search: 'AfterBackup' });
     expect(list.total).toBe(0);

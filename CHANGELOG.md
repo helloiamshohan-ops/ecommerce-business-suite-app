@@ -7,6 +7,36 @@ Releases are extracted from this file (see docs/RELEASE.md).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-21
+
+Ultimate upgrade. **Pre-release: owner acceptance testing, not yet for sale.**
+
+### Added
+- **Demo edition** (`Zorvian-Demo-0.2.0.exe`, portable): rich seeded sample
+  business, no login/activation, strictly view-only enforced server-side
+  (DEMO_READ_ONLY), separate demo database. Demo flag is build-time only;
+  normal builds cannot enable it.
+- **Dual language Bengali/English**: switcher in topbar, Settings and
+  login/activation; full main-app + License Generator translation
+  (1,200+ keys, parity-tested); input accepted in both languages
+  (incl. Bengali digits), Bengali search, CSV UTF-8 BOM, Bengali printing.
+- Business logo upload (validated PNG/JPG/WebP) shown in sidebar, login,
+  dashboard and thermal/A4/invoice print headers; NSIS installer branding
+  bitmaps and icon embedding for installer/uninstaller/shortcuts.
+- Advanced reports: sales by product/category/courier, customer/supplier
+  ledgers, stock aging, reorder suggestions, courier performance,
+  profit by order, customer due reminders; data export pack; order
+  timeline; barcode label sheet printing; invoice template variants.
+- UI polish: command palette, keyboard shortcuts, bulk order status with
+  undo, order draft autosave, table density/column visibility, skeletons,
+  micro-interactions, animated KPIs.
+
+### Fixed
+- Courier settlement now marks orders paid; customer due no longer
+  double-counts COD held/settled by courier.
+- Security: password policy 10+ with stronger scrypt, fuzzy device
+  matching hardened, session tokens hashed at rest with idle timeout.
+
 ## [0.1.1] - 2026-12-21
 
 Owner test release 2. **Pre-release: for owner acceptance testing, not yet

@@ -1,10 +1,11 @@
-import { useState } from 'react';
-import { Check, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Check, Columns3, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { call } from '../api';
-import { Empty, ErrorBox, Field, Modal, PageHead, SearchInput, Spinner, useAction, useLoad, useUi } from './ui';
+import { DensityToggle, Empty, ErrorBox, Field, Modal, PageHead, SearchInput, SkeletonRows, focusFirstError, useAction, useLoad, useUi } from './ui';
 import { EntityPicker } from './picker';
 import { useApp } from '../context';
-import { asRows, fmtNum, toPaisa, toTaka, v } from '../utils';
+import { useI18n } from '../i18n';
+import { asRows, fmtNum, normalizePhone, parseNum, toPaisa, toTaka, v } from '../utils';
 import type { Row } from '../types';
 
 export interface CrudField {
@@ -30,115 +31,154 @@ function fieldValue(row: Row | null, f: CrudField): string {
 }
 
 /** Generic list + create/edit/delete page backed by `<entity>.*` methods. */
-export function CrudPage({ entity, title, sub, module, columns, fields, searchPlaceholder, extraActions, onRowClick }: {
-  entity: string; title: string; sub?: string; module: string;
+export function CrudPage({ entity, title, singular, sub, module, columns, fields, searchPlaceholder, extraActions, onRowClick }: {
+  entity: string; title: string;
+  /** Translated singular noun for Add/Edit/Delete copy (defaults to title). */
+  singular?: string; sub?: string; module: string;
   columns: CrudColumn[]; fields: CrudField[]; searchPlaceholder?: string;
   extraActions?: (r: Row, reload: () => void) => React.ReactNode;
   onRowClick?: (r: Row) => void;
 }) {
-  const { can, globalSearch } = useApp();
+  const { can, globalSearch, demo, readOnly, quickCreate } = useApp();
+  const { t } = useI18n();
+  const demoTitle = t('demo.disabled');
+  const locked = demo || readOnly;
   const { confirm } = useUi();
   const { run, busy } = useAction();
   const [search, setSearch] = useState('');
   const [editing, setEditing] = useState<Row | null | undefined>(undefined); // undefined=closed, null=new
   const [form, setForm] = useState<Record<string, string>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [colsOpen, setColsOpen] = useState(false);
+  const [hiddenCols, setHiddenCols] = useState<string[]>(() => {
+    try { return JSON.parse(localStorage.getItem(`zorvian.cols.${entity}`) || '[]'); } catch { return []; }
+  });
+  // Hidden columns keyed by index so the choice survives a language switch.
+  const visibleColumns = columns.filter((c, i) => !hiddenCols.includes(String(i)));
+  const toggleCol = (idx: number) => setHiddenCols((h) => {
+    const label = String(idx);
+    const next = h.includes(label) ? h.filter((x) => x !== label) : [...h, label];
+    if (next.length >= columns.length) return h; // keep at least one column
+    localStorage.setItem(`zorvian.cols.${entity}`, JSON.stringify(next));
+    return next;
+  });
   const effective = search || globalSearch;
   const { data, error, loading, reload } = useLoad(
     () => call(`${entity}.list`, { search: effective || undefined, limit: 300 }), [effective, entity]);
   const rows = asRows(data);
-  const singular = title.replace(/s$/, '');
+  const item = singular ?? title;
+  const recordWord = (n: number) => t(n === 1 ? 'common.record' : 'common.records');
   const searching = Boolean(effective?.trim());
 
   const open = (row: Row | null) => {
     setForm(Object.fromEntries(fields.map((f) => [f.key, fieldValue(row, f)])));
     setErrors({}); setEditing(row);
   };
+  useEffect(() => {
+    if (!quickCreate || locked) return;
+    const kindEntity: Record<string, string> = { product: 'products', customer: 'customers' };
+    if (kindEntity[quickCreate.kind] === entity && can(module, 'create')) open(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [quickCreate?.n]);
   const update = (key: string, value: string) => {
     setForm((f) => ({ ...f, [key]: value }));
     setErrors((e) => (e[key] ? { ...e, [key]: '' } : e));
   };
   async function save() {
     const e: Record<string, string> = {};
-    for (const f of fields) if (f.required && !form[f.key]?.trim()) e[f.key] = `${f.label} is required.`;
-    setErrors(e); if (Object.keys(e).length) return;
+    for (const f of fields) if (f.required && !form[f.key]?.trim()) e[f.key] = t('validation.required', { field: f.label });
+    setErrors(e); if (Object.keys(e).length) { focusFirstError(); return; }
     const payload: Row = {};
     for (const f of fields) {
       const raw = form[f.key] ?? '';
       if (f.type === 'money') payload[f.key] = toPaisa(raw);
-      else if (f.type === 'number') payload[f.key] = raw === '' ? null : Number(raw);
+      else if (f.type === 'number') payload[f.key] = raw.trim() === '' ? null : parseNum(raw);
       else if (f.type === 'checkbox') payload[f.key] = raw === 'true';
+      else if (/phone/i.test(f.key)) payload[f.key] = raw === '' ? null : normalizePhone(raw);
       else payload[f.key] = raw === '' ? null : raw;
     }
     const ok = await run(async () => {
       if (editing?.id) await call(`${entity}.update`, { id: editing.id, data: payload });
       else await call(`${entity}.create`, { data: payload });
       reload();
-    }, editing?.id ? `${singular} updated.` : `${singular} created.`);
+    }, editing?.id ? t('common.itemUpdated', { item }) : t('common.itemCreated', { item }));
     if (ok) setEditing(undefined);
   }
 
   return (
     <div>
       <PageHead title={title} sub={sub}>
-        {can(module, 'create') && (
-          <button className="btn gold" onClick={() => open(null)}>
-            <Plus size={16} /> Add {singular.toLowerCase()}</button>)}
+        {(can(module, 'create') || locked) && (
+          <button className="btn gold" disabled={locked} title={locked ? demoTitle : undefined}
+            onClick={() => open(null)}>
+            <Plus size={16} /> {t('common.addItem', { item })}</button>)}
       </PageHead>
 
       <div className="filter-bar toolbar">
         <SearchInput value={search} onChange={setSearch}
-          placeholder={searchPlaceholder || `Search ${title.toLowerCase()}…`} />
+          placeholder={searchPlaceholder || t('common.searchItem', { item: title })} />
         {search && (
           <button className="btn outline sm" onClick={() => setSearch('')}>
-            <X size={14} /> Clear</button>)}
+            <X size={14} /> {t('common.clear')}</button>)}
         {!loading && !error && (
-          <span className="chip num">{fmtNum(rows.length)} {rows.length === 1 ? 'record' : 'records'}
-            {searching ? ' found' : ''}</span>)}
+          <span className="chip num">{searching
+            ? t('common.recordsFound', { count: fmtNum(rows.length), record: recordWord(rows.length) })
+            : t('common.recordsCount', { count: fmtNum(rows.length), record: recordWord(rows.length) })}</span>)}
+        <span className="grow" />
+        <DensityToggle />
+        <span className="menu-wrap">
+          <button className="btn outline sm" onClick={() => setColsOpen(!colsOpen)}
+            aria-expanded={colsOpen} title={t('common.columnsTitle')}><Columns3 size={14} /> {t('common.columns')}</button>
+          {colsOpen && (
+            <div className="menu col-menu" role="menu" aria-label={t('common.columnVisibility')}>
+              {columns.map((c, i) => (
+                <label key={i} className="col-menu-item">
+                  <input type="checkbox" checked={!hiddenCols.includes(String(i))}
+                    onChange={() => toggleCol(i)} /> {c.label}
+                </label>))}
+            </div>)}
+        </span>
       </div>
 
-      {loading && rows.length === 0 && (
-        <div className="card" aria-label={`Loading ${title.toLowerCase()}`} aria-busy="true">
-          {Array.from({ length: 6 }).map((_, i) => (
-            <div className="skeleton" key={i} style={{ height: 22, margin: '14px 0' }} />))}
-          <Spinner />
-        </div>
-      )}
+      {loading && rows.length === 0 && <SkeletonRows label={t('common.loadingItem', { item: title })} />}
       {error && <ErrorBox msg={error} onRetry={reload} />}
       {!error && (rows.length === 0
         ? !loading && (
           <div className="card empty-state">
             <Empty msg={searching
-              ? `No ${title.toLowerCase()} match “${effective.trim()}”. Try a different search.`
-              : `No ${title.toLowerCase()} yet.`} />
+              ? t('common.noMatch', { item: title, query: effective.trim() })
+              : t('common.noneYet', { item: title })} />
             {searching
-              ? <button className="btn outline" onClick={() => setSearch('')}>Clear search</button>
-              : can(module, 'create') && (
-                <button className="btn gold" onClick={() => open(null)}>
-                  <Plus size={16} /> Add your first {singular.toLowerCase()}</button>)}
+              ? <button className="btn outline" onClick={() => setSearch('')}>{t('common.clearSearch')}</button>
+              : (can(module, 'create') || locked) && (
+                <button className="btn gold" disabled={locked} title={locked ? demoTitle : undefined}
+                  onClick={() => open(null)}>
+                  <Plus size={16} /> {t('common.addFirstItem', { item })}</button>)}
           </div>)
         : (
           <div className="table-wrap" style={loading ? { opacity: 0.55 } : undefined} aria-busy={loading}>
             <table>
               <thead><tr>
-                {columns.map((c) => <th key={c.label} className={c.right ? 'right' : ''}>{c.label}</th>)}
-                <th className="right"><span className="small muted">Actions</span></th>
+                {visibleColumns.map((c) => <th key={c.label} className={c.right ? 'right' : ''}>{c.label}</th>)}
+                <th className="right"><span className="small muted">{t('common.actions')}</span></th>
               </tr></thead>
               <tbody>{rows.map((r) => (
                 <tr key={r.id} onClick={() => onRowClick?.(r)} style={onRowClick ? { cursor: 'pointer' } : undefined}>
-                  {columns.map((c) => (
+                  {visibleColumns.map((c) => (
                     <td key={c.label} className={c.right ? 'right nowrap money' : ''}>{c.render(r)}</td>))}
                   <td className="nowrap right" onClick={(e) => e.stopPropagation()}>
                     {extraActions?.(r, reload)}
-                    {can(module, 'edit') && (
-                      <button className="btn ghost icon icon-btn" title="Edit" aria-label={`Edit ${singular.toLowerCase()}`}
+                    {(can(module, 'edit') || locked) && (
+                      <button className="btn ghost icon icon-btn" disabled={locked}
+                        title={locked ? demoTitle : t('common.edit')} aria-label={t('common.editItem', { item })}
                         onClick={() => open(r)}><Pencil size={16} /></button>)}
-                    {can(module, 'delete') && (
-                      <button className="btn ghost icon icon-btn" title="Delete" aria-label={`Delete ${singular.toLowerCase()}`}
+                    {(can(module, 'delete') || locked) && (
+                      <button className="btn ghost icon icon-btn" disabled={locked}
+                        title={locked ? demoTitle : t('common.delete')} aria-label={t('common.deleteItem', { item })}
                         onClick={async () => {
-                          if (await confirm(`Delete this ${singular.toLowerCase()}?`,
-                            'This record will be removed. Linked history is preserved where required.', { danger: true, okLabel: 'Delete' }))
-                            run(async () => { await call(`${entity}.delete`, { id: r.id }); reload(); }, 'Deleted.');
+                          if (await confirm(t('common.deleteItem', { item }),
+                            t('common.deleteRecordBody'), { danger: true, okLabel: t('common.delete') }))
+                            run(async () => { await call(`${entity}.delete`, { id: r.id }); reload(); }, t('common.deleted'));
                         }}><Trash2 size={16} color="var(--danger)" /></button>)}
                   </td>
                 </tr>))}
@@ -146,37 +186,37 @@ export function CrudPage({ entity, title, sub, module, columns, fields, searchPl
             </table>
             <div className="table-foot row">
               <span className="small muted grow">
-                Showing <span className="num">{fmtNum(rows.length)}</span> {rows.length === 1 ? 'record' : 'records'}
-                {searching ? ` matching “${effective.trim()}”` : ''}
-                {rows.length >= 300 ? ' — first 300; refine your search to narrow the list.' : ''}
+                {t('common.showingRecords', { count: fmtNum(rows.length), record: recordWord(rows.length) })}
+                {searching ? ` ${t('common.matching', { query: effective.trim() })}` : ''}
+                {rows.length >= 300 ? ` ${t('common.first300')}` : ''}
               </span>
-              {loading && <span className="small muted">Refreshing…</span>}
+              {loading && <span className="small muted">{t('common.refreshing')}</span>}
             </div>
           </div>
         ))}
 
       {editing !== undefined && (
-        <Modal title={editing?.id ? `Edit ${singular.toLowerCase()}` : `Add ${singular.toLowerCase()}`}
+        <Modal title={editing?.id ? t('common.editItem', { item }) : t('common.addItem', { item })}
           onClose={() => setEditing(undefined)}
           footer={(
             <div className="sticky-actions row" style={{ width: '100%', justifyContent: 'flex-end', gap: 8 }}>
               <span className="small muted grow">
-                {fields.some((f) => f.required) ? 'Fields marked * are required.' : ''}
+                {fields.some((f) => f.required) ? t('common.requiredFields') : ''}
               </span>
-              <button className="btn outline" onClick={() => setEditing(undefined)}>Cancel</button>
-              <button className="btn primary" disabled={busy} onClick={save}>
-                <Check size={16} /> {busy ? 'Saving…' : editing?.id ? 'Save changes' : `Create ${singular.toLowerCase()}`}
+              <button className="btn outline" onClick={() => setEditing(undefined)}>{t('common.cancel')}</button>
+              <button className="btn primary" disabled={busy || locked} title={locked ? demoTitle : undefined} onClick={save}>
+                <Check size={16} /> {busy ? t('common.saving') : editing?.id ? t('common.saveChanges') : t('common.createItem', { item })}
               </button>
             </div>)}>
           <div className="form-grid grid cols2">
             {fields.map((f) => (
               <div key={f.key}
                 style={f.type === 'textarea' || f.type === 'checkbox' ? { gridColumn: '1 / -1' } : undefined}>
-                <Field label={f.label + (f.type === 'money' ? ' ৳' : '') + (f.required ? ' *' : '')}
+                <Field label={f.label + (f.type === 'money' ? ' ৳' : '')} required={f.required}
                   error={errors[f.key] || undefined}>
                   {f.type === 'picker' && f.pickerEntity
                     ? <EntityPicker entity={f.pickerEntity} value={form[f.key] ?? ''}
-                        placeholder={f.placeholder ?? `Search ${f.label.toLowerCase()}…`}
+                        placeholder={f.placeholder ?? t('common.searchItem', { item: f.label })}
                         emptyLabel={f.pickerEmptyLabel}
                         onChange={(id) => update(f.key, id)} />
                     : f.type === 'textarea'
@@ -186,23 +226,22 @@ export function CrudPage({ entity, title, sub, module, columns, fields, searchPl
                     : f.type === 'select'
                       ? <select value={form[f.key] ?? ''} aria-invalid={Boolean(errors[f.key])}
                           onChange={(e) => update(f.key, e.target.value)}>
-                          <option value="">Select…</option>
+                          <option value="">{t('common.selectPlaceholder')}</option>
                           {(f.options ?? []).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
                         </select>
                       : f.type === 'checkbox'
                         ? <label className="check"><input type="checkbox" checked={form[f.key] === 'true'}
                             onChange={(e) => update(f.key, e.target.checked ? 'true' : 'false')} /> {f.label}</label>
-                        : <input type={f.type === 'money' || f.type === 'number' ? 'number' : f.type === 'date' ? 'date' : 'text'}
-                            step={f.type === 'money' ? '0.01' : undefined} min={f.type === 'money' ? '0' : undefined}
-                            inputMode={f.type === 'money' || f.type === 'number' ? 'decimal' : undefined}
+                        : <input type={f.type === 'date' ? 'date' : 'text'}
+                            inputMode={f.type === 'money' || f.type === 'number' ? 'decimal' : /phone/i.test(f.key) ? 'tel' : undefined}
                             className={f.type === 'money' || f.type === 'number' ? 'num' : undefined}
                             aria-invalid={Boolean(errors[f.key])}
                             value={form[f.key] ?? ''} placeholder={f.placeholder}
                             onChange={(e) => update(f.key, e.target.value)} />}
                   {!errors[f.key] && f.type === 'money' && (
-                    <div className="small muted" style={{ marginTop: 4 }}>Amount in taka (৳)</div>)}
+                    <div className="small muted" style={{ marginTop: 4 }}>{t('common.amountInTaka')}</div>)}
                   {!errors[f.key] && f.type === 'picker' && (
-                    <div className="small muted" style={{ marginTop: 4 }}>Type to search, or clear to leave unassigned.</div>)}
+                    <div className="small muted" style={{ marginTop: 4 }}>{t('common.pickerHint')}</div>)}
                 </Field>
               </div>
             ))}

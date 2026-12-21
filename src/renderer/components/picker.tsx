@@ -3,6 +3,7 @@ import { Check, ChevronDown, Search, X } from 'lucide-react';
 import { call } from '../api';
 import type { Row } from '../types';
 import { asRows, nameOf, v } from '../utils';
+import { useI18n } from '../i18n';
 
 /**
  * Searchable entity picker backed by `<entity>.list {search, limit}`.
@@ -10,7 +11,7 @@ import { asRows, nameOf, v } from '../utils';
  * leave unassigned. When editing, the current value's label is resolved
  * via `<entity>.get {id}`.
  */
-export function EntityPicker({ entity, value, onChange, placeholder, emptyLabel = '— Unassigned —',
+export function EntityPicker({ entity, value, onChange, placeholder, emptyLabel,
   labelOf, subOf, disabled }: {
   entity: string;
   value: string;
@@ -21,6 +22,7 @@ export function EntityPicker({ entity, value, onChange, placeholder, emptyLabel 
   subOf?: (r: Row) => string;
   disabled?: boolean;
 }) {
+  const { t } = useI18n();
   const label = labelOf ?? ((r: Row) => nameOf(r));
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -48,14 +50,14 @@ export function EntityPicker({ entity, value, onChange, placeholder, emptyLabel 
     if (!open) return;
     const mine = ++seq.current;
     setLoading(true); setError('');
-    const t = setTimeout(() => {
+    const timer = setTimeout(() => {
       call(`${entity}.list`, { search: query.trim() || undefined, limit: 50 })
         .then((d) => { if (seq.current === mine) { setRows(asRows(d)); setHighlight(-1); } })
-        .catch((e: any) => { if (seq.current === mine) { setRows([]); setError(e?.message || 'Could not load options.'); } })
+        .catch((e: any) => { if (seq.current === mine) { setRows([]); setError(e?.message || t('common.couldNotLoadOptions')); } })
         .finally(() => { if (seq.current === mine) setLoading(false); });
     }, 220);
-    return () => clearTimeout(t);
-  }, [open, query, entity]);
+    return () => clearTimeout(timer);
+  }, [open, query, entity, t]);
 
   useEffect(() => {
     if (!open) return;
@@ -78,7 +80,7 @@ export function EntityPicker({ entity, value, onChange, placeholder, emptyLabel 
         <Search size={15} color="var(--muted)" style={{ flexShrink: 0 }} aria-hidden />
         <input
           value={open ? query : selectedLabel}
-          placeholder={value && !selectedLabel ? 'Loading…' : (placeholder ?? 'Search…')}
+          placeholder={value && !selectedLabel ? t('common.loading') : (placeholder ?? `${t('common.search')}…`)}
           disabled={disabled}
           role="combobox"
           aria-expanded={open && !disabled}
@@ -97,11 +99,11 @@ export function EntityPicker({ entity, value, onChange, placeholder, emptyLabel 
               e.preventDefault(); pick(rows[highlight]);
             }
           }}
-          aria-label={placeholder ?? 'Search'}
+          aria-label={placeholder ?? t('common.search')}
         />
         {value && !disabled && (
-          <button type="button" className="picker-clear icon-btn" title="Clear (leave unassigned)"
-            aria-label="Clear selection"
+          <button type="button" className="picker-clear icon-btn" title={t('common.clearUnassigned')}
+            aria-label={t('common.clearSelection')}
             onMouseDown={(e) => { e.preventDefault(); pick(null); }}><X size={14} /></button>)}
         <ChevronDown size={15} className="picker-chev"
           style={open ? { transform: 'rotate(180deg)' } : undefined} aria-hidden />
@@ -110,19 +112,19 @@ export function EntityPicker({ entity, value, onChange, placeholder, emptyLabel 
         <div className="picker-menu" role="listbox">
           <button type="button" className="picker-item muted-item"
             onMouseDown={(e) => { e.preventDefault(); pick(null); }}>
-            <span className="grow">{emptyLabel}</span>
+            <span className="grow">{emptyLabel ?? t('common.unassigned')}</span>
             {!value && <Check size={14} color="var(--accent)" />}
           </button>
           {loading && (
             <div className="picker-note" aria-busy="true">
               <span className="skeleton" style={{ display: 'block', height: 14, margin: '6px 0' }} />
               <span className="skeleton" style={{ display: 'block', height: 14, margin: '6px 0', width: '72%' }} />
-              Searching…
+              {t('common.searching')}
             </div>)}
           {error && <div className="picker-note err" role="alert">{error}</div>}
           {!loading && !error && rows.length === 0 && (
             <div className="picker-note">
-              {query.trim() ? `No matches for “${query.trim()}”.` : 'Nothing here yet — add one first, or leave unassigned.'}
+              {query.trim() ? t('common.noMatchesFor', { query: query.trim() }) : t('common.nothingAddFirst')}
             </div>)}
           {!loading && rows.map((r, i) => {
             const sub = subOf ? subOf(r) : String(v(r, 'phone', 'sku') ?? '');
@@ -144,9 +146,7 @@ export function EntityPicker({ entity, value, onChange, placeholder, emptyLabel 
           })}
           {!loading && !error && rows.length > 0 && (
             <div className="picker-note small muted">
-              <span className="num">{rows.length}</span> result{rows.length === 1 ? '' : 's'}
-              {' · '}<span className="kbd">↑</span><span className="kbd">↓</span> to browse,{' '}
-              <span className="kbd">Enter</span> to select
+              {t('common.resultsBrowse', { count: rows.length })}
             </div>)}
         </div>)}
     </div>

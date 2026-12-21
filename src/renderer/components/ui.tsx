@@ -1,24 +1,28 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Inbox, Search, X } from 'lucide-react';
-import { titleCase } from '../utils';
+import { AlertTriangle, CheckCircle2, ChevronRight, Inbox, Rows3, Search, X } from 'lucide-react';
+import { isDemoError } from '../api';
+import { statusLabel, useI18n } from '../i18n';
 
 /* ---------- Toasts + confirm ---------- */
-interface Toast { id: number; kind: 'ok' | 'error'; msg: string }
+interface Toast { id: number; kind: 'ok' | 'error'; msg: string; action?: { label: string; onClick: () => void } }
 interface ConfirmReq { title: string; body: string; danger?: boolean; okLabel?: string; resolve: (b: boolean) => void }
 const UiCtx = createContext<{
-  toast: (msg: string, kind?: 'ok' | 'error') => void;
+  toast: (msg: string, kind?: 'ok' | 'error', action?: { label: string; onClick: () => void }) => void;
   confirm: (title: string, body: string, opts?: { danger?: boolean; okLabel?: string }) => Promise<boolean>;
 }>({ toast: () => {}, confirm: async () => false });
 export const useUi = () => useContext(UiCtx);
 
 export function UiProvider({ children }: { children: React.ReactNode }) {
+  const { t } = useI18n();
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [req, setReq] = useState<ConfirmReq | null>(null);
   const seq = useRef(0);
-  const toast = useCallback((msg: string, kind: 'ok' | 'error' = 'ok') => {
+  const toast = useCallback((msg: string, kind: 'ok' | 'error' = 'ok',
+    action?: { label: string; onClick: () => void }) => {
     const id = ++seq.current;
-    setToasts((t) => [...t, { id, kind, msg }]);
-    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), kind === 'error' ? 7000 : 3800);
+    setToasts((t) => [...t, { id, kind, msg, action }]);
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)),
+      action ? 8000 : kind === 'error' ? 7000 : 3800);
   }, []);
   const dismiss = useCallback((id: number) =>
     setToasts((t) => t.filter((x) => x.id !== id)), []);
@@ -29,13 +33,15 @@ export function UiProvider({ children }: { children: React.ReactNode }) {
     <UiCtx.Provider value={{ toast, confirm }}>
       {children}
       <div className="toasts" aria-live="polite">
-        {toasts.map((t) => (
-          <div key={t.id} className={`toast ${t.kind === 'error' ? 'error' : ''}`} role="status">
+        {toasts.map((toastItem) => (
+          <div key={toastItem.id} className={`toast ${toastItem.kind === 'error' ? 'error' : ''}`} role="status">
             <span className="toast-ic">
-              {t.kind === 'error' ? <AlertTriangle size={16} /> : <CheckCircle2 size={16} />}
+              {toastItem.kind === 'error' ? <AlertTriangle size={16} /> : <CheckCircle2 size={16} />}
             </span>
-            <span className="toast-msg">{t.msg}</span>
-            <button className="toast-close" onClick={() => dismiss(t.id)} aria-label="Dismiss">
+            <span className="toast-msg">{toastItem.msg}
+              {toastItem.action && <button className="toast-action" onClick={() => { toastItem.action!.onClick(); dismiss(toastItem.id); }}>{toastItem.action.label}</button>}
+            </span>
+            <button className="toast-close" onClick={() => dismiss(toastItem.id)} aria-label={t('common.dismiss')}>
               <X size={14} />
             </button>
           </div>
@@ -45,8 +51,8 @@ export function UiProvider({ children }: { children: React.ReactNode }) {
         <Modal title={req.title} onClose={() => done(false)}
           icon={<AlertTriangle size={19} />} iconTone={req.danger ? 'danger' : undefined}
           footer={<>
-            <button className="btn" onClick={() => done(false)}>Cancel</button>
-            <button className={`btn ${req.danger ? 'danger' : 'primary'}`} onClick={() => done(true)}>{req.okLabel || 'Confirm'}</button>
+            <button className="btn" onClick={() => done(false)}>{t('common.cancel')}</button>
+            <button className={`btn ${req.danger ? 'danger' : 'primary'}`} onClick={() => done(true)}>{req.okLabel || t('common.confirm')}</button>
           </>}>
           <p style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{req.body}</p>
         </Modal>
@@ -68,6 +74,7 @@ export function Modal({ title, sub, icon, iconTone, onClose, children, footer, w
   footer?: React.ReactNode;
   wide?: boolean;
 }) {
+  const { t } = useI18n();
   useEffect(() => {
     const h = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
     window.addEventListener('keydown', h); return () => window.removeEventListener('keydown', h);
@@ -81,7 +88,7 @@ export function Modal({ title, sub, icon, iconTone, onClose, children, footer, w
             <h2>{title}</h2>
             {sub && <p className="modal-sub">{sub}</p>}
           </div>
-          <button className="icon-btn ghost" onClick={onClose} aria-label="Close"><X size={18} /></button>
+          <button className="icon-btn ghost" onClick={onClose} aria-label={t('common.close')}><X size={18} /></button>
         </div>
         <div className="modal-body">{children}</div>
         {footer && <div className="modal-foot">{footer}</div>}
@@ -90,16 +97,18 @@ export function Modal({ title, sub, icon, iconTone, onClose, children, footer, w
   );
 }
 
-export function Field({ label, children, error, hint }: {
+export function Field({ label, children, error, hint, required }: {
   label: string;
   children: React.ReactNode;
   error?: string;
   /** Optional helper text under the control (hidden while an error shows). */
   hint?: string;
+  required?: boolean;
 }) {
+  const showReq = required && !/\*\s*$/.test(label);
   return (
     <div className="field">
-      <label>{label}</label>
+      <label>{label}{showReq && <span className="req" aria-hidden="true"> *</span>}</label>
       {children}
       {error
         ? <div className="field-err"><AlertTriangle size={12} /> {error}</div>
@@ -108,9 +117,12 @@ export function Field({ label, children, error, hint }: {
   );
 }
 
-export const Spinner = () => <div className="spinner" role="status" aria-label="Loading" />;
+export function Spinner() {
+  const { t } = useI18n();
+  return <div className="spinner" role="status" aria-label={t('common.loading')} />;
+}
 
-export function Empty({ msg = 'Nothing here yet.', title, icon, action }: {
+export function Empty({ msg, title, icon, action }: {
   /** Message line. Existing callers pass only this. */
   msg?: string;
   /** Optional heading above the message. */
@@ -120,35 +132,38 @@ export function Empty({ msg = 'Nothing here yet.', title, icon, action }: {
   /** Optional action node (e.g. a button) under the message. */
   action?: React.ReactNode;
 }) {
+  const { t } = useI18n();
   return (
     <div className="empty empty-state">
       <div className="empty-ic">{icon ?? <Inbox size={30} />}</div>
       {title && <div className="empty-title">{title}</div>}
-      <div className="empty-msg">{msg}</div>
+      <div className="empty-msg">{msg ?? t('common.nothingYet')}</div>
       {action && <div className="empty-action">{action}</div>}
     </div>
   );
 }
 
 export function ErrorBox({ msg, onRetry }: { msg: string; onRetry?: () => void }) {
+  const { t } = useI18n();
   return (
     <div className="error-box" role="alert">
       <AlertTriangle size={17} />
       <span className="grow">{msg}</span>
-      {onRetry && <button className="btn sm" onClick={onRetry}>Retry</button>}
+      {onRetry && <button className="btn sm" onClick={onRetry}>{t('common.retry')}</button>}
     </div>
   );
 }
 
 export function StatusBadge({ status }: { status: any }) {
+  const { lang } = useI18n();
   const s = String(status ?? '').toLowerCase();
   const kind = ['delivered', 'paid', 'settled', 'active', 'collected', 'completed'].includes(s) ? 'ok'
     : ['cancelled', 'returned', 'failed', 'overdue', 'inactive'].includes(s) ? 'danger'
     : ['pending', 'processing', 'shipped', 'in_transit', 'ready_to_ship', 'partial'].includes(s) ? 'warn' : 'info';
-  return <span className={`badge ${kind}`}><span className="pill-dot" />{titleCase(s || '—')}</span>;
+  return <span className={`badge ${kind}`}><span className="pill-dot" />{s ? statusLabel(lang, s) : '—'}</span>;
 }
 
-export function SearchInput({ value, onChange, placeholder = 'Search…', inputRef, kbdHint }: {
+export function SearchInput({ value, onChange, placeholder, inputRef, kbdHint }: {
   value: string;
   onChange: (v: string) => void;
   placeholder?: string;
@@ -156,10 +171,11 @@ export function SearchInput({ value, onChange, placeholder = 'Search…', inputR
   /** Optional keyboard hint chip shown inside the field, e.g. "Ctrl K". */
   kbdHint?: string;
 }) {
+  const { t } = useI18n();
   return (
     <div className="search">
       <Search size={16} />
-      <input ref={inputRef} value={value} placeholder={placeholder}
+      <input ref={inputRef} value={value} placeholder={placeholder ?? `${t('common.search')}…`}
         onChange={(e) => onChange(e.target.value)} />
       {kbdHint && <span className="kbd">{kbdHint}</span>}
     </div>
@@ -173,10 +189,17 @@ export function PageHead({ title, sub, eyebrow, children }: {
   eyebrow?: string;
   children?: React.ReactNode;
 }) {
+  const { t } = useI18n();
+  const crumbs = eyebrow ? eyebrow.split('·').map((c) => c.trim()).filter(Boolean) : [];
   return (
     <div className="page-head">
       <div className="grow">
-        {eyebrow && <div className="page-eyebrow">{eyebrow}</div>}
+        {crumbs.length > 1
+          ? <nav className="breadcrumbs" aria-label={t('common.breadcrumb')}>{crumbs.map((c, i) => (
+              <span key={i} className="crumb">{i > 0 && <ChevronRight size={12} />}
+                <span className={i === crumbs.length - 1 ? 'crumb-current' : ''}>{c}</span></span>))}
+            </nav>
+          : eyebrow && <div className="page-eyebrow">{eyebrow}</div>}
         <h1>{title}</h1>
         {sub && <p>{sub}</p>}
       </div>
@@ -187,6 +210,7 @@ export function PageHead({ title, sub, eyebrow, children }: {
 
 /** Async data hook: loading / error / reload. */
 export function useLoad<T>(fn: () => Promise<T>, deps: any[] = []) {
+  const { t } = useI18n();
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -194,9 +218,9 @@ export function useLoad<T>(fn: () => Promise<T>, deps: any[] = []) {
   const reload = useCallback(async () => {
     setLoading(true); setError(null);
     try { setData(await fnRef.current()); }
-    catch (e: any) { setError(e?.message || 'Something went wrong'); }
+    catch (e: any) { setError(e?.message || t('common.somethingWrong')); }
     finally { setLoading(false); }
-  }, []);
+  }, [t]);
   useEffect(() => { reload(); }, deps); // eslint-disable-line react-hooks/exhaustive-deps
   return { data, error, loading, reload, setData };
 }
@@ -204,12 +228,86 @@ export function useLoad<T>(fn: () => Promise<T>, deps: any[] = []) {
 /** Run an action, toast on error, return success. */
 export function useAction() {
   const { toast } = useUi();
+  const { t } = useI18n();
   const [busy, setBusy] = useState(false);
   const run = useCallback(async (fn: () => Promise<any>, okMsg?: string): Promise<boolean> => {
     setBusy(true);
     try { await fn(); if (okMsg) toast(okMsg); return true; }
-    catch (e: any) { toast(e?.message || 'Action failed', 'error'); return false; }
+    catch (e: any) {
+      toast(isDemoError(e) ? t('demo.readOnlyMsg') : (e?.message || t('common.actionFailed')), 'error');
+      return false;
+    }
     finally { setBusy(false); }
-  }, [toast]);
+  }, [toast, t]);
   return { run, busy };
+}
+
+/* ---------- Polish round 2 helpers ---------- */
+
+/** Focus + scroll to the first invalid control in the topmost modal / page. */
+export function focusFirstError() {
+  requestAnimationFrame(() => {
+    const scope = document.querySelector('.overlay:last-of-type') ?? document;
+    const el = scope.querySelector<HTMLElement>('[aria-invalid="true"], .field-err')
+      ?.closest('.field')?.querySelector<HTMLElement>('input,select,textarea,button')
+      ?? scope.querySelector<HTMLElement>('[aria-invalid="true"]');
+    el?.focus({ preventScroll: false });
+    el?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  });
+}
+
+/** Animated KPI count-up; instant under prefers-reduced-motion. */
+export function CountUp({ value, format }: { value: number; format: (n: number) => string }) {
+  const [shown, setShown] = useState(value);
+  const prev = useRef(0);
+  useEffect(() => {
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (reduced || !Number.isFinite(value)) { setShown(value); prev.current = value; return; }
+    const from = prev.current; const to = value; const t0 = performance.now(); const dur = 750;
+    let raf = 0;
+    const tick = (t: number) => {
+      const k = Math.min(1, (t - t0) / dur);
+      const eased = 1 - Math.pow(1 - k, 3);
+      setShown(from + (to - from) * eased);
+      if (k < 1) raf = requestAnimationFrame(tick); else prev.current = to;
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [value]);
+  return <>{format(shown)}</>;
+}
+
+export type Density = 'comfortable' | 'compact';
+export function useDensity(): [Density, (d: Density) => void] {
+  const [density, setDensityState] = useState<Density>(() =>
+    localStorage.getItem('zorvian.density') === 'compact' ? 'compact' : 'comfortable');
+  const setDensity = useCallback((d: Density) => {
+    setDensityState(d); localStorage.setItem('zorvian.density', d);
+    document.documentElement.dataset.density = d;
+  }, []);
+  useEffect(() => { document.documentElement.dataset.density = density; }, [density]);
+  return [density, setDensity];
+}
+
+export function DensityToggle() {
+  const [density, setDensity] = useDensity();
+  const { t } = useI18n();
+  return (
+    <div className="tabs density-toggle" role="group" aria-label={t('common.density')} title={t('common.density')}>
+      <span className="density-ic" aria-hidden="true"><Rows3 size={14} /></span>
+      {(['comfortable', 'compact'] as Density[]).map((d) => (
+        <button key={d} className={density === d ? 'active' : ''} aria-pressed={density === d}
+          onClick={() => setDensity(d)}>{d === 'comfortable' ? t('common.comfortable') : t('common.compact')}</button>))}
+    </div>
+  );
+}
+
+export function SkeletonRows({ rows = 6, label }: { rows?: number; label?: string }) {
+  const { t } = useI18n();
+  return (
+    <div className="card" aria-label={label ?? t('common.loading')} aria-busy="true">
+      {Array.from({ length: rows }).map((_, i) => (
+        <div className="skeleton" key={i} style={{ height: 22, margin: '14px 0', width: `${92 - (i % 3) * 14}%` }} />))}
+    </div>
+  );
 }

@@ -24,10 +24,10 @@ async function makeService(): Promise<ZorvianService> {
   });
   await s.dispatch('system.setupBusiness', {
     businessName: 'Test Shop', ownerName: 'Owner', phone: '01700000000',
-    adminUsername: 'admin', adminPassword: 'secret1',
+    adminUsername: 'admin', adminPassword: 'secret1234',
   });
   await s.dispatch('system.activate', { licenseKey: 'GOOD-KEY' });
-  const login = await s.dispatch('auth.login', { username: 'admin', password: 'secret1' }) as any;
+  const login = await s.dispatch('auth.login', { username: 'admin', password: 'secret1234' }) as any;
   token = login.token;
   return s;
 }

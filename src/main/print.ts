@@ -1,11 +1,14 @@
 // Print HTML generation: thermal 58/80mm shipping labels, A4 courier slip,
 // A4 customer invoice. Inline CSS only (offline). Barcode = Code 39 SVG,
 // QR = data-URL PNG from the `qrcode` package (main-process safe).
+// Font stack includes Nirmala UI / Hind Siliguri so Bengali customer
+// names, addresses and product names render on thermal + A4 (Track E1).
 import QRCode from 'qrcode';
 import { escapeHtml } from './helpers';
+import { validateLogoDataUrl } from './branding';
 import { formatBDT } from '../shared/money';
 
-export type PrintKind = 'thermal58' | 'thermal80' | 'a4-slip' | 'a4-invoice';
+export type PrintKind = 'thermal58' | 'thermal80' | 'a4-slip' | 'a4-invoice' | 'barcode-labels';
 
 // Code 39 patterns: 9 elements (bar/space alternating), n=narrow w=wide.
 const CODE39: Record<string, string> = {
@@ -48,7 +51,14 @@ export async function renderPrintHtml(
   const headerText = escapeHtml(settings.printHeader ?? '');
   const footerText = escapeHtml(settings.printFooter ?? 'Thank you for your order.');
   const returnPolicy = escapeHtml(settings.returnPolicy ?? '');
-  const logo = business?.logo ? `<img src="${escapeHtml(business.logo)}" style="max-height:48px;max-width:160px" alt=""/>` : '';
+  // Business logo (Track D): only a validated image data URL from
+  // settings.logoDataUrl is embedded — never a raw path/URL from the
+  // business row, so print output stays offline and script-free. The
+  // .biz-logo CSS below constrains size per paper kind (no layout breakage
+  // from wide/tall logos: object-fit contain, capped height and width).
+  const logoDataUrl = validateLogoDataUrl(settings.logoDataUrl);
+  const logo = logoDataUrl
+    ? `<img class="biz-logo" src="${escapeHtml(logoDataUrl)}" alt=""/>` : '';
   const cod = Math.max(0, Number(order.total_paisa) - Number(order.paid_paisa));
   const qrText = `Order ${order.code} | ${bizName} | COD ${formatBDT(cod)} | ${order.phone ?? ''}`;
   let qrImg = '';
@@ -67,10 +77,11 @@ export async function renderPrintHtml(
     const font = kind === 'thermal58' ? '11px' : '13px';
     return `<!DOCTYPE html><html><head><meta charset="utf-8"><style>
 @page { size: ${width} auto; margin: 2mm; }
-* { box-sizing: border-box; } body { font-family: Arial, sans-serif; font-size: ${font}; color:#000; margin:0; width:${width}; padding:2mm; }
+* { box-sizing: border-box; } body { font-family: 'Segoe UI', 'Nirmala UI', 'Hind Siliguri', Arial, sans-serif; font-size: ${font}; color:#000; margin:0; width:${width}; padding:2mm; }
 .c{text-align:center}.b{font-weight:bold}.big{font-size:1.5em}.hr{border-top:1px dashed #000;margin:4px 0}
 .cod{border:2px solid #000;padding:4px;text-align:center;font-size:1.4em;font-weight:bold}
 svg{max-width:100%;height:auto} div{word-break:break-word}
+.biz-logo{display:block;margin:0 auto 2px;max-width:70%;max-height:40px;object-fit:contain}
 </style></head><body>
 <div class="c">${logo}<div class="b big">${bizName}</div>${headerText ? `<div>${headerText}</div>` : ''}
 <div>${escapeHtml(business?.phone ?? '')}</div></div><div class="hr"></div>
@@ -90,10 +101,14 @@ ${order.notes ? `<div>Note: ${escapeHtml(order.notes)}</div>` : ''}
   }
 
   const isInvoice = kind === 'a4-invoice';
+  // Invoice template variant (settings.invoiceTemplate): 'compact' is a
+  // denser memo layout (smaller type/margins, no QR block) for shops that
+  // print many invoices per day; anything else is the standard layout.
+  const compact = isInvoice && settings.invoiceTemplate === 'compact';
   const title = isInvoice ? 'INVOICE / MEMO' : 'COURIER DELIVERY SLIP';
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><style>
 @page { size: A4; margin: 14mm; }
-* { box-sizing: border-box; } body { font-family: Arial, sans-serif; font-size: 13px; color:#111; margin:0; }
+* { box-sizing: border-box; } body { font-family: 'Segoe UI', 'Nirmala UI', 'Hind Siliguri', Arial, sans-serif; font-size: 13px; color:#111; margin:0; }
 .head{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #111;padding-bottom:10px}
 h1{font-size:20px;margin:0}.r{text-align:right}.b{font-weight:bold}
 table{width:100%;border-collapse:collapse;margin:14px 0} th,td{border:1px solid #999;padding:6px;text-align:left}
@@ -101,7 +116,10 @@ th{background:#eee}.totals{margin-left:auto;width:300px}.totals td{border:none;p
 .cod{border:2px solid #111;padding:8px;font-size:16px;font-weight:bold;text-align:center;margin:10px 0}
 .foot{margin-top:24px;border-top:1px solid #999;padding-top:8px;color:#333}
 svg{max-width:260px;height:auto}
-</style></head><body>
+.biz-logo{display:block;margin-bottom:4px;max-width:200px;max-height:56px;object-fit:contain}
+${compact ? `body{font-size:11px} h1{font-size:16px} table{margin:8px 0} th,td{padding:3px 4px}
+.head{padding-bottom:6px} .foot{margin-top:12px} .biz-logo{max-height:36px}` : ''}
+</style></head><body class="${compact ? 'compact' : 'standard'}">
 <div class="head"><div>${logo}<h1>${bizName}</h1>
 <div>${escapeHtml(business?.address ?? '')}</div>
 <div>${escapeHtml(business?.phone ?? '')}${business?.email ? ' · ' + escapeHtml(business.email) : ''}</div>
@@ -126,7 +144,47 @@ ${!isInvoice ? `<div class="cod">COD Collection Amount: ${formatBDT(cod)}</div>`
 ${order.instructions ? `<div><b>Delivery Instructions:</b> ${escapeHtml(order.instructions)}</div>` : ''}
 ${order.notes ? `<div><b>Note:</b> ${escapeHtml(order.notes)}</div>` : ''}
 <div style="display:flex;justify-content:space-between;align-items:flex-end;margin-top:16px">
-<div>${barcode}<div>${escapeHtml(order.tracking_id || order.code)}</div></div><div>${qrImg}</div></div>
+<div>${barcode}<div>${escapeHtml(order.tracking_id || order.code)}</div></div>${compact ? '' : `<div>${qrImg}</div>`}</div>
 <div class="foot"><div>${footerText}</div>${returnPolicy ? `<div>Return Policy: ${returnPolicy}</div>` : ''}
 <div>Generated by Zorvian Commerce Suite</div></div></body></html>`;
+}
+
+export interface BarcodeLabelItem {
+  name: string; sku?: string | null; barcode?: string | null;
+  pricePaisa?: number | null; qty?: number;
+}
+
+/**
+ * A4 sheet of product barcode labels (Code 39, same SVG as order labels).
+ * Grid layout prints on plain A4 and on common 3-column label stock; each
+ * label carries business name, product name, SKU, selling price and the
+ * barcode value in human-readable form under the bars.
+ */
+export function renderBarcodeLabelsHtml(
+  items: BarcodeLabelItem[], business: Row | null,
+  settings: Record<string, unknown>,
+): string {
+  const bizName = escapeHtml(business?.name ?? settings.businessName ?? 'Zorvian Business');
+  const labels: string[] = [];
+  for (const item of items) {
+    const qty = Math.max(1, Math.min(500, Math.floor(Number(item.qty ?? 1)) || 1));
+    const code = String(item.barcode || item.sku || item.name || '0');
+    const price = item.pricePaisa !== null && item.pricePaisa !== undefined
+      ? `<div class="price">${formatBDT(Number(item.pricePaisa))}</div>` : '';
+    const label = `<div class="label"><div class="biz">${bizName}</div>` +
+      `<div class="name">${escapeHtml(item.name)}</div>` +
+      (item.sku ? `<div class="sku">SKU: ${escapeHtml(item.sku)}</div>` : '') +
+      price + `<div class="bars">${code39Svg(code, 40)}</div>` +
+      `<div class="code">${escapeHtml(code.toUpperCase())}</div></div>`;
+    for (let i = 0; i < qty; i++) labels.push(label);
+  }
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+@page { size: A4; margin: 10mm; }
+* { box-sizing: border-box; } body { font-family: 'Segoe UI', 'Nirmala UI', 'Hind Siliguri', Arial, sans-serif; color:#000; margin:0; }
+.sheet{display:flex;flex-wrap:wrap;gap:4mm}
+.label{width:60mm;border:1px dashed #999;padding:3mm;text-align:center;page-break-inside:avoid;overflow:hidden}
+.biz{font-size:10px;font-weight:bold}.name{font-size:12px;font-weight:bold;word-break:break-word}
+.sku{font-size:10px}.price{font-size:13px;font-weight:bold}
+.bars svg{max-width:100%;height:auto}.code{font-size:11px;letter-spacing:2px}
+</style></head><body><div class="sheet">${labels.join('')}</div></body></html>`;
 }

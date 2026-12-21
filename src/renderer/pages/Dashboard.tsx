@@ -5,17 +5,18 @@ import {
   ShoppingBag, TrendingDown, TrendingUp, Truck, UserRound, Wallet,
 } from 'lucide-react';
 import { call } from '../api';
-import { Empty, ErrorBox, StatusBadge, useLoad } from '../components/ui';
+import { CountUp, Empty, ErrorBox, StatusBadge, useLoad } from '../components/ui';
 import { useApp } from '../context';
-import { daysAgoISO, fmtDate, fmtMoney, fmtNum, nameOf, titleCase, todayISO, v } from '../utils';
+import { enumLabel, formatDateBn, formatDateLang, useI18n, type TranslationKey } from '../i18n';
+import { daysAgoISO, fmtMoney, fmtNum, nameOf, todayISO, v } from '../utils';
 import type { Row } from '../types';
 
-const PRESETS = [
-  { key: 'today', label: 'Today', from: () => todayISO() },
-  { key: '7d', label: '7 days', from: () => daysAgoISO(6) },
-  { key: '30d', label: '30 days', from: () => daysAgoISO(29) },
-  { key: 'year', label: 'This year', from: () => `${new Date().getFullYear()}-01-01` },
-  { key: 'custom', label: 'Custom', from: () => daysAgoISO(29) },
+const PRESETS: { key: string; labelKey: TranslationKey; from: () => string }[] = [
+  { key: 'today', labelKey: 'common.today', from: () => todayISO() },
+  { key: '7d', labelKey: 'common.last7Days', from: () => daysAgoISO(6) },
+  { key: '30d', labelKey: 'common.last30Days', from: () => daysAgoISO(29) },
+  { key: 'year', labelKey: 'common.thisYear', from: () => `${new Date().getFullYear()}-01-01` },
+  { key: 'custom', labelKey: 'common.customRange', from: () => daysAgoISO(29) },
 ];
 
 const pct = (part: number, whole: number) =>
@@ -23,6 +24,7 @@ const pct = (part: number, whole: number) =>
 
 /** Sales area chart with gradient fill, gridlines, axis labels and hover tooltip. */
 function Chart({ series }: { series: Row[] }) {
+  const { t, lang } = useI18n();
   const [hover, setHover] = useState<number | null>(null);
   const pts = series.map((r) => ({
     label: String(v(r, 'date', 'day', 'label') ?? ''),
@@ -30,7 +32,7 @@ function Chart({ series }: { series: Row[] }) {
     orders: Number(v(r, 'orders') ?? 0),
   }));
   if (!pts.length || pts.every((p) => p.value === 0))
-    return <div className="empty-state"><Empty msg="No delivered sales in this period yet — revenue appears here once orders are delivered." /></div>;
+    return <div className="empty-state"><Empty msg={t('dashboard.noDeliveredSales')} /></div>;
 
   const max = Math.max(...pts.map((p) => p.value), 1);
   const W = 760, H = 240, padL = 8, padR = 8, top = 18, base = H - 30;
@@ -45,7 +47,7 @@ function Chart({ series }: { series: Row[] }) {
   return (
     <div style={{ position: 'relative' }}>
       <svg viewBox={`0 0 ${W} ${H}`} style={{ width: '100%', height: 'auto', display: 'block' }}
-        role="img" aria-label="Daily delivered sales chart"
+        role="img" aria-label={t('dashboard.chartLabel')}
         onMouseLeave={() => setHover(null)}
         onMouseMove={(e) => {
           const r = (e.currentTarget as SVGSVGElement).getBoundingClientRect();
@@ -73,19 +75,19 @@ function Chart({ series }: { series: Row[] }) {
           <circle key={i} cx={cx} cy={cy} r={hover === i ? 5 : 2.6}
             fill={hover === i ? 'var(--gold-500, #c9a227)' : 'var(--accent)'}
             stroke="var(--surface)" strokeWidth={hover === i ? 2 : 0}>
-            <title>{`${fmtDate(pts[i].label)} — ${fmtMoney(pts[i].value)}`}</title>
+            <title>{`${formatDateLang(lang, pts[i].label)} — ${fmtMoney(pts[i].value)}`}</title>
           </circle>
         ))}
         {hover !== null && (
           <line x1={x(hover)} x2={x(hover)} y1={top} y2={base}
             stroke="var(--gold-500, #c9a227)" strokeWidth="1" strokeDasharray="3 4" />
         )}
-        <text x={padL} y={H - 8} fontSize="11" fill="var(--muted)">{fmtDate(pts[0].label)}</text>
+        <text x={padL} y={H - 8} fontSize="11" fill="var(--muted)">{formatDateLang(lang, pts[0].label)}</text>
         {pts.length > 2 && (
-          <text x={x(mid)} y={H - 8} fontSize="11" fill="var(--muted)" textAnchor="middle">{fmtDate(pts[mid].label)}</text>
+          <text x={x(mid)} y={H - 8} fontSize="11" fill="var(--muted)" textAnchor="middle">{formatDateLang(lang, pts[mid].label)}</text>
         )}
         {pts.length > 1 && (
-          <text x={W - padR} y={H - 8} fontSize="11" fill="var(--muted)" textAnchor="end">{fmtDate(pts[pts.length - 1].label)}</text>
+          <text x={W - padR} y={H - 8} fontSize="11" fill="var(--muted)" textAnchor="end">{formatDateLang(lang, pts[pts.length - 1].label)}</text>
         )}
       </svg>
       {hp && hover !== null && (
@@ -94,9 +96,9 @@ function Chart({ series }: { series: Row[] }) {
           left: `${Math.min(88, Math.max(2, (x(hover) / W) * 100))}%`, top: 0,
           transform: 'translateX(-50%)', whiteSpace: 'nowrap',
         }}>
-          <div className="small muted">{fmtDate(hp.label)}</div>
+          <div className="small muted">{formatDateLang(lang, hp.label)}</div>
           <div className="money" style={{ fontWeight: 700 }}>{fmtMoney(hp.value)}</div>
-          {hp.orders > 0 && <div className="small muted">{fmtNum(hp.orders)} delivered order{hp.orders === 1 ? '' : 's'}</div>}
+          {hp.orders > 0 && <div className="small muted">{t('dashboard.deliveredOrdersCount', { count: fmtNum(hp.orders) })}</div>}
         </div>
       )}
     </div>
@@ -104,8 +106,9 @@ function Chart({ series }: { series: Row[] }) {
 }
 
 function SkeletonDashboard() {
+  const { t } = useI18n();
   return (
-    <div aria-label="Loading dashboard" aria-busy="true">
+    <div aria-label={t('dashboard.loading')} aria-busy="true">
       <div className="kpis">
         {Array.from({ length: 10 }).map((_, i) => (
           <div className="kpi" key={i}><div className="skeleton" style={{ height: 72 }} /></div>
@@ -120,7 +123,9 @@ function SkeletonDashboard() {
 }
 
 export default function Dashboard() {
-  const { status, nav, can } = useApp();
+  const { t, lang } = useI18n();
+  const { status, nav, can, demo, readOnly, logoDataUrl } = useApp();
+  const locked = demo || readOnly;
   const [preset, setPreset] = useState('30d');
   const [from, setFrom] = useState(daysAgoISO(29));
   const [to, setTo] = useState(todayISO());
@@ -143,79 +148,86 @@ export default function Dashboard() {
     const low = num('lowStock'), out = num('outOfStock');
     const share = (n: number) => pct(n, totalOrders);
     const margin = (n: number) => pct(Math.abs(n), revenue);
+    const money = (n: number) => ({ raw: n, fmt: (x: number) => fmtMoney(Math.round(x)) });
+    const count = (n: number) => ({ raw: n, fmt: (x: number) => fmtNum(Math.round(x)) });
     return [
-      { icon: CircleDollarSign, label: 'Total Revenue', val: fmtMoney(revenue), money: true,
-        sub: delivered ? `from ${fmtNum(delivered)} delivered order${delivered === 1 ? '' : 's'}` : 'no delivered orders in period' },
-      { icon: ShoppingBag, label: 'Total Orders', val: fmtNum(totalOrders),
-        sub: share(delivered) ? `${share(delivered)} delivered` : 'in selected period' },
-      { icon: ClipboardList, label: 'Pending Orders', val: fmtNum(cnt('pendingOrders', 'pending')),
-        sub: 'awaiting confirmation' },
-      { icon: PackageCheck, label: 'Delivered Orders', val: fmtNum(delivered),
-        sub: share(delivered) ? `${share(delivered)} of all orders` : 'in selected period' },
-      { icon: PackageX, label: 'Cancelled Orders', val: fmtNum(cancelled),
-        sub: share(cancelled) ? `${share(cancelled)} of all orders` : 'in selected period' },
-      { icon: RotateCcw, label: 'Returned Orders', val: fmtNum(returned),
-        sub: share(returned) ? `${share(returned)} of all orders` : 'in selected period' },
-      { icon: Boxes, label: 'Total Products', val: fmtNum(v(data, 'totalProducts', 'products')),
-        sub: low + out > 0 ? `${fmtNum(low + out)} need restocking` : 'stock levels healthy' },
-      { icon: AlertTriangle, label: 'Low / Out of Stock', val: `${fmtNum(low)} / ${fmtNum(out)}`,
-        sub: out > 0 ? 'out-of-stock items need action' : low > 0 ? 'at or below minimum stock' : 'nothing running low' },
-      { icon: Receipt, label: 'Total Expenses', val: fmtMoney(expenses), money: true,
-        sub: pct(expenses, revenue) ? `${pct(expenses, revenue)} of revenue` : 'in selected period' },
-      { icon: TrendingUp, label: 'Gross Profit', val: fmtMoney(gross), money: true,
-        sub: margin(gross) ? `${margin(gross)} gross margin` : 'revenue minus cost of goods',
+      { icon: CircleDollarSign, label: t('dashboard.totalRevenue'), val: fmtMoney(revenue), money: true, ...money(revenue),
+        sub: delivered ? t('dashboard.fromDelivered', { count: fmtNum(delivered) }) : t('dashboard.noDelivered') },
+      { icon: ShoppingBag, label: t('dashboard.totalOrders'), val: fmtNum(totalOrders), ...count(totalOrders),
+        sub: share(delivered) ? t('dashboard.deliveredShare', { pct: share(delivered)! }) : t('dashboard.inPeriod') },
+      { icon: ClipboardList, label: t('dashboard.pendingOrders'), val: fmtNum(cnt('pendingOrders', 'pending')), ...count(cnt('pendingOrders', 'pending')),
+        sub: t('dashboard.awaitingConfirmation') },
+      { icon: PackageCheck, label: t('dashboard.deliveredOrders'), val: fmtNum(delivered), ...count(delivered),
+        sub: share(delivered) ? t('dashboard.ofAllOrders', { pct: share(delivered)! }) : t('dashboard.inPeriod') },
+      { icon: PackageX, label: t('dashboard.cancelledOrders'), val: fmtNum(cancelled), ...count(cancelled),
+        sub: share(cancelled) ? t('dashboard.ofAllOrders', { pct: share(cancelled)! }) : t('dashboard.inPeriod') },
+      { icon: RotateCcw, label: t('dashboard.returnedOrders'), val: fmtNum(returned), ...count(returned),
+        sub: share(returned) ? t('dashboard.ofAllOrders', { pct: share(returned)! }) : t('dashboard.inPeriod') },
+      { icon: Boxes, label: t('dashboard.totalProducts'), val: fmtNum(v(data, 'totalProducts', 'products')), ...count(Number(v(data, 'totalProducts', 'products')) || 0),
+        sub: low + out > 0 ? t('dashboard.needRestocking', { count: fmtNum(low + out) }) : t('dashboard.stockHealthy') },
+      { icon: AlertTriangle, label: t('dashboard.lowOutOfStock'), val: `${fmtNum(low)} / ${fmtNum(out)}`,
+        sub: out > 0 ? t('dashboard.outNeedAction') : low > 0 ? t('dashboard.atOrBelowMin') : t('dashboard.nothingLow') },
+      { icon: Receipt, label: t('dashboard.totalExpenses'), val: fmtMoney(expenses), money: true, ...money(expenses),
+        sub: pct(expenses, revenue) ? t('dashboard.ofRevenue', { pct: pct(expenses, revenue)! }) : t('dashboard.inPeriod') },
+      { icon: TrendingUp, label: t('dashboard.grossProfit'), val: fmtMoney(gross), money: true, ...money(gross),
+        sub: margin(gross) ? t('dashboard.grossMargin', { pct: margin(gross)! }) : t('dashboard.revenueMinusCogs'),
         delta: revenue > 0 ? (gross >= 0 ? 'up' : 'down') : undefined },
-      { icon: Banknote, label: 'Net Profit', val: fmtMoney(net), money: true,
-        sub: margin(net) ? `${margin(net)} net margin` : 'after all expenses',
+      { icon: Banknote, label: t('dashboard.netProfit'), val: fmtMoney(net), money: true, ...money(net),
+        sub: margin(net) ? t('dashboard.netMargin', { pct: margin(net)! }) : t('dashboard.afterExpenses'),
         delta: revenue > 0 ? (net >= 0 ? 'up' : 'down') : undefined },
-      { icon: Truck, label: 'Courier Pending (COD)', val: fmtMoney(v(data, 'courierPendingPaisa', 'courierPending')), money: true,
-        sub: 'delivered, awaiting settlement' },
-      { icon: UserRound, label: 'Customer Due', val: fmtMoney(v(data, 'customerDuePaisa', 'customerDue')), money: true,
-        sub: 'unpaid balance on open orders' },
-      { icon: Wallet, label: 'Supplier Due', val: fmtMoney(v(data, 'supplierDuePaisa', 'supplierDue')), money: true,
-        sub: 'unpaid balance on purchases' },
-      { icon: TrendingDown, label: 'Processing Orders', val: fmtNum(cnt('processingOrders', 'processing')),
-        sub: 'confirmed through ready to ship' },
-    ] as { icon: typeof Boxes; label: string; val: string; sub: string; money?: boolean; delta?: string }[];
-  }, [data]);
+      { icon: Truck, label: t('dashboard.courierPending'), val: fmtMoney(v(data, 'courierPendingPaisa', 'courierPending')), money: true, ...money(Number(v(data, 'courierPendingPaisa', 'courierPending')) || 0),
+        sub: t('dashboard.awaitingSettlement') },
+      { icon: UserRound, label: t('dashboard.customerDue'), val: fmtMoney(v(data, 'customerDuePaisa', 'customerDue')), money: true, ...money(Number(v(data, 'customerDuePaisa', 'customerDue')) || 0),
+        sub: t('dashboard.unpaidOpenOrders') },
+      { icon: Wallet, label: t('dashboard.supplierDue'), val: fmtMoney(v(data, 'supplierDuePaisa', 'supplierDue')), money: true, ...money(Number(v(data, 'supplierDuePaisa', 'supplierDue')) || 0),
+        sub: t('dashboard.unpaidPurchases') },
+      { icon: TrendingDown, label: t('dashboard.processingOrders'), val: fmtNum(cnt('processingOrders', 'processing')), ...count(cnt('processingOrders', 'processing')),
+        sub: t('dashboard.confirmedToShip') },
+    ] as { icon: typeof Boxes; label: string; val: string; sub: string; money?: boolean; delta?: string;
+      raw?: number; fmt?: (n: number) => string }[];
+  }, [data, t]);
 
   const series: Row[] = Array.isArray(data?.dailySeries) ? data.dailySeries : [];
   const seriesTotal = series.reduce((s, r) => s + (Number(v(r, 'salesPaisa', 'revenuePaisa', 'revenue', 'sales') ?? 0) || 0), 0);
   const seriesPeak = series.reduce((m, r) => Math.max(m, Number(v(r, 'salesPaisa', 'revenuePaisa', 'revenue', 'sales') ?? 0) || 0), 0);
-  const bizName = nameOf(status.business, 'Your Business');
-  const todayLabel = new Date().toLocaleDateString('en-GB',
-    { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
-  const quickActions = [
-    { key: 'orders', module: 'orders', label: 'Orders', icon: ClipboardList },
-    { key: 'products', module: 'products', label: 'Products', icon: Package },
-    { key: 'inventory', module: 'inventory', label: 'Inventory', icon: Boxes },
-    { key: 'couriers', module: 'couriers', label: 'Couriers', icon: Truck },
-    { key: 'reports', module: 'reports', label: 'Reports', icon: BarChart3 },
-  ].filter((a) => can(a.module));
+  const bizName = nameOf(status.business, t('about.yourBusiness'));
+  const todayLabel = lang === 'bn'
+    ? formatDateBn(new Date(), { weekday: true })
+    : new Date().toLocaleDateString('en-GB',
+      { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  const quickActions = ([
+    { key: 'orders', module: 'orders', labelKey: 'nav.orders', icon: ClipboardList },
+    { key: 'products', module: 'products', labelKey: 'nav.products', icon: Package },
+    { key: 'inventory', module: 'inventory', labelKey: 'nav.inventory', icon: Boxes },
+    { key: 'couriers', module: 'couriers', labelKey: 'nav.couriers', icon: Truck },
+    { key: 'reports', module: 'reports', labelKey: 'nav.reports', icon: BarChart3 },
+  ] as { key: string; module: string; labelKey: TranslationKey; icon: typeof Package }[])
+    .filter((a) => can(a.module));
 
   return (
     <div>
       <div className="page-head">
+        {logoDataUrl && <img src={logoDataUrl} alt={t('dashboard.logoAlt', { name: bizName })} className="dashboard-logo" />}
         <div className="grow">
-          <div className="page-eyebrow">Executive overview · {todayLabel}</div>
+          <div className="page-eyebrow">{t('dashboard.eyebrow')} · {todayLabel}{demo ? ` · ${t('demo.dashboardNote')}` : ''}</div>
           <h1>{bizName}</h1>
-          <p>Every figure is calculated live from your records — {fmtDate(from)} to {fmtDate(to)}.</p>
+          <p>{t('dashboard.liveFigures', { from: formatDateLang(lang, from), to: formatDateLang(lang, to) })}</p>
         </div>
         <div className="filter-bar">
-          <div className="tabs" role="tablist" aria-label="Date range">
+          <div className="tabs" role="tablist" aria-label={t('dashboard.dateRange')}>
             {PRESETS.map((p) => (
               <button key={p.key} role="tab" aria-selected={preset === p.key}
                 className={preset === p.key ? 'active' : ''}
                 onClick={() => { setPreset(p.key); if (p.key !== 'custom') { setFrom(p.from()); setTo(todayISO()); } }}>
-                {p.label}</button>
+                {t(p.labelKey)}</button>
             ))}
           </div>
           {preset === 'custom' && (
             <div className="row">
-              <input type="date" value={from} aria-label="From date"
+              <input type="date" value={from} aria-label={t('dashboard.fromDate')}
                 onChange={(e) => setFrom(e.target.value)} style={{ width: 'auto' }} />
-              <span className="muted">to</span>
-              <input type="date" value={to} aria-label="To date"
+              <span className="muted">{t('common.to').toLowerCase()}</span>
+              <input type="date" value={to} aria-label={t('dashboard.toDate')}
                 onChange={(e) => setTo(e.target.value)} style={{ width: 'auto' }} />
             </div>
           )}
@@ -229,7 +241,8 @@ export default function Dashboard() {
           <div className="kpis">{kpis.map((k) => (
             <div className="kpi" key={k.label}>
               <div className="ic"><k.icon size={19} /></div>
-              <div className={`val${k.money ? ' money' : ' num'}`}>{k.val}</div>
+              <div className={`val${k.money ? ' money' : ' num'}`}>
+                {k.raw !== undefined && k.fmt ? <CountUp value={k.raw} format={k.fmt} /> : k.val}</div>
               <div className="lbl">{k.label}</div>
               <div className={k.delta ? `stat-delta ${k.delta}` : 'small muted'}>{k.sub}</div>
             </div>))}
@@ -237,12 +250,15 @@ export default function Dashboard() {
 
           {quickActions.length > 0 && (
             <div className="row" style={{ marginTop: 16, flexWrap: 'wrap', gap: 8 }}>
-              <span className="section-title" style={{ marginRight: 4 }}>Quick actions</span>
+              <span className="section-title" style={{ marginRight: 4 }}>{t('dashboard.quickActions')}</span>
               {quickActions.map((a) => (
                 <button key={a.key} className="btn outline" onClick={() => nav(a.key)}>
-                  <a.icon size={15} /> {a.label} <ArrowUpRight size={14} />
+                  <a.icon size={15} /> {t(a.labelKey)} <ArrowUpRight size={14} />
                 </button>
               ))}
+              {locked && (
+                <button className="btn gold" disabled title={t('demo.disabled')}>
+                  <ClipboardList size={15} /> {t('orders.new')}</button>)}
             </div>
           )}
 
@@ -250,44 +266,58 @@ export default function Dashboard() {
             <div className="card chart-card">
               <div className="card-head">
                 <div className="grow">
-                  <h3>Sales Performance</h3>
-                  <div className="small muted">Delivered revenue by day</div>
+                  <h3>{t('dashboard.salesPerformance')}</h3>
+                  <div className="small muted">{t('dashboard.deliveredRevenueByDay')}</div>
                 </div>
                 {series.length > 0 && (
                   <div className="row" style={{ gap: 16 }}>
-                    <div><div className="small muted">Period total</div>
+                    <div><div className="small muted">{t('dashboard.periodTotal')}</div>
                       <div className="money" style={{ fontWeight: 700 }}>{fmtMoney(seriesTotal)}</div></div>
-                    <div><div className="small muted">Best day</div>
+                    <div><div className="small muted">{t('dashboard.bestDay')}</div>
                       <div className="money" style={{ fontWeight: 700 }}>{fmtMoney(seriesPeak)}</div></div>
-                    <div><div className="small muted">Daily average</div>
+                    <div><div className="small muted">{t('dashboard.dailyAverage')}</div>
                       <div className="money" style={{ fontWeight: 700 }}>{fmtMoney(Math.round(seriesTotal / series.length))}</div></div>
                   </div>
                 )}
+              </div>
+              <div className="chart-legend">
+                <span className="legend-item"><span className="legend-swatch" /> {t('dashboard.deliveredRevenue')}</span>
+                {series.length >= 4 && (() => {
+                  const vals = series.map((r) => Number(v(r, 'salesPaisa', 'revenuePaisa', 'revenue', 'sales') ?? 0) || 0);
+                  const half = Math.floor(vals.length / 2);
+                  const first = vals.slice(0, half).reduce((a, b) => a + b, 0);
+                  const second = vals.slice(half).reduce((a, b) => a + b, 0);
+                  if (first <= 0) return null;
+                  const change = ((second - first) / first) * 100;
+                  return <span className={`stat-delta ${change >= 0 ? 'up' : 'down'}`}
+                    title={t('dashboard.secondHalfTitle')}>
+                    {change >= 0 ? '▲' : '▼'} {t('dashboard.secondHalf', { pct: Math.abs(change).toFixed(1) })}</span>;
+                })()}
               </div>
               <Chart series={series} />
             </div>
 
             <div className="card">
               <div className="card-head">
-                <h3 className="row grow"><Bell size={17} /> Notifications</h3>
+                <h3 className="row grow"><Bell size={17} /> {t('nav.notifications')}</h3>
                 {(data.notifications?.length ?? 0) > 0 &&
-                  <span className="badge warn"><span className="pill-dot" /> {data.notifications.length} active</span>}
+                  <span className="badge warn"><span className="pill-dot" /> {t('dashboard.activeAlerts', { count: data.notifications.length })}</span>}
               </div>
               {(data.notifications?.length ?? 0) === 0
                 ? <div className="empty-state">
                     <CheckCircle2 size={30} color="var(--accent)" />
-                    <div>All clear — no alerts right now.</div>
+                    <div>{t('dashboard.allClear')}</div>
                   </div>
                 : data.notifications.map((n: any, i: number) => (
                   <div key={i} className="list-row">
                     <span className="avatar"><AlertTriangle size={15} /></span>
                     <span className="grow">{typeof n === 'string' ? n : (n.message ?? n.title ?? JSON.stringify(n))}
-                      {n?.type && <span className="small muted" style={{ display: 'block' }}>{titleCase(n.type)}</span>}
+                      {n?.type && <span className="small muted" style={{ display: 'block' }}>{enumLabel(lang, n.type)}</span>}
                     </span>
                     {n?.count !== undefined && <span className="badge warn num">{fmtNum(n.count)}</span>}
                   </div>))}
               <button className="btn outline sm" style={{ marginTop: 12 }} onClick={() => nav('notifications')}>
-                View all notifications <ArrowRight size={14} />
+                {t('dashboard.viewAllNotifications')} <ArrowRight size={14} />
               </button>
             </div>
           </div>
@@ -295,13 +325,13 @@ export default function Dashboard() {
           <div className="grid cols2" style={{ marginTop: 16, alignItems: 'start' }}>
             <div className="card">
               <div className="card-head">
-                <h3 className="grow">Recent Orders</h3>
+                <h3 className="grow">{t('dashboard.recentOrders')}</h3>
                 {can('orders') && (
                   <button className="btn ghost sm" onClick={() => nav('orders')}>
-                    View all <ArrowRight size={14} /></button>)}
+                    {t('common.viewAll')} <ArrowRight size={14} /></button>)}
               </div>
               {(data.recentOrders?.length ?? 0) === 0
-                ? <div className="empty-state"><Empty msg="No orders yet — new orders will appear here." /></div>
+                ? <div className="empty-state"><Empty msg={t('dashboard.noOrdersYet')} /></div>
                 : data.recentOrders.map((o: Row) => {
                   const customer = String(v(o, 'customerName', 'customer_name') ?? '—');
                   return (
@@ -311,7 +341,7 @@ export default function Dashboard() {
                         <span style={{ fontWeight: 600 }}>#{v(o, 'orderNo', 'order_no', 'id')}</span>
                         <span className="muted"> · {customer}</span>
                         <span className="small muted" style={{ display: 'block' }}>
-                          {fmtDate(v(o, 'createdAt', 'created_at', 'date'))}</span>
+                          {formatDateLang(lang, v(o, 'createdAt', 'created_at', 'date'))}</span>
                       </span>
                       <StatusBadge status={o.status} />
                       <span className="money nowrap" style={{ fontWeight: 700, minWidth: 84, textAlign: 'right' }}>
@@ -323,24 +353,24 @@ export default function Dashboard() {
 
             <div className="card">
               <div className="card-head">
-                <h3 className="grow">Recent Transactions</h3>
+                <h3 className="grow">{t('dashboard.recentTransactions')}</h3>
                 {can('accounting') && (
                   <button className="btn ghost sm" onClick={() => nav('accounting')}>
-                    View all <ArrowRight size={14} /></button>)}
+                    {t('common.viewAll')} <ArrowRight size={14} /></button>)}
               </div>
               {(data.recentTransactions?.length ?? 0) === 0
-                ? <div className="empty-state"><Empty msg="No transactions yet — ledger activity will appear here." /></div>
-                : data.recentTransactions.map((t: Row, i: number) => {
-                  const amount = Number(v(t, 'amountPaisa', 'amount_paisa', 'amount') ?? 0) || 0;
-                  const desc = String(v(t, 'description', 'note', 'type') ?? 'Transaction');
+                ? <div className="empty-state"><Empty msg={t('dashboard.noTransactionsYet')} /></div>
+                : data.recentTransactions.map((tx: Row, i: number) => {
+                  const amount = Number(v(tx, 'amountPaisa', 'amount_paisa', 'amount') ?? 0) || 0;
+                  const desc = String(v(tx, 'description', 'note') ?? (v(tx, 'type') ? enumLabel(lang, v(tx, 'type')) : t('dashboard.transaction')));
                   return (
-                    <div className="list-row" key={t.id ?? i}>
+                    <div className="list-row" key={tx.id ?? i}>
                       <span className="avatar"><Receipt size={15} /></span>
                       <span className="grow">
                         <span style={{ fontWeight: 600 }}>{desc}</span>
                         <span className="small muted" style={{ display: 'block' }}>
-                          {fmtDate(v(t, 'createdAt', 'created_at', 'date'))}
-                          {v(t, 'type') && v(t, 'description') ? ` · ${titleCase(v(t, 'type'))}` : ''}</span>
+                          {formatDateLang(lang, v(tx, 'createdAt', 'created_at', 'date'))}
+                          {v(tx, 'type') && v(tx, 'description') ? ` · ${enumLabel(lang, v(tx, 'type'))}` : ''}</span>
                       </span>
                       <span className="money nowrap" style={{
                         fontWeight: 700, minWidth: 84, textAlign: 'right',
